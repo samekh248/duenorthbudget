@@ -93,6 +93,21 @@ class PullSyncScreenshotTest {
     @Test
     fun failedOpenDark() = snap("pull_sync_failed_open_dark", dark = true, failed)
 
+    private val reconnect = synced.copy(bankSync = true, failure = reconnectSample())
+
+    // A bank whose sign-in lapsed at SimpleFIN: the strip names the bank and offers reconnect beside the ×.
+    @Test
+    fun reconnectStripLight() = snap("pull_sync_reconnect_strip_light", dark = false, reconnect, pull = false)
+
+    @Test
+    fun reconnectStripDark() = snap("pull_sync_reconnect_strip_dark", dark = true, reconnect, pull = false)
+
+    @Test
+    fun reconnectOpenLight() = snap("pull_sync_reconnect_open_light", dark = false, reconnect)
+
+    @Test
+    fun reconnectOpenDark() = snap("pull_sync_reconnect_open_dark", dark = true, reconnect)
+
     @OptIn(ExperimentalRoborazziApi::class)
     private fun snap(
         name: String,

@@ -1,7 +1,5 @@
 package app.duenorth.budget.core
 
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -470,10 +468,7 @@ class SyncCoordinator(
     }
 
     /** The accounts the last bank sync could not fetch, wherever it ran; empty once one runs clean or is dismissed. */
-    fun lastBankFailures(budgetId: String): List<BankSyncFailure> =
-        state(budgetId, BANK_FAILURES)
-            ?.let { raw -> runCatching { bankFailureJson.decodeFromString<List<BankSyncFailure>>(raw) }.getOrNull() }
-            .orEmpty()
+    fun lastBankFailures(budgetId: String): List<BankSyncFailure> = BankSyncFailure.decode(state(budgetId, BankSyncFailure.STATE_KEY))
 
     /** Forgets the last bank sync's failures, once the person has seen and closed them. */
     fun clearBankFailures(budgetId: String) {
@@ -484,7 +479,7 @@ class SyncCoordinator(
         budgetId: String,
         failures: List<BankSyncFailure>,
     ) {
-        library.useDatabase(budgetId) { SyncSchema.putState(it, BANK_FAILURES, bankFailureJson.encodeToString(failures)) }
+        library.useDatabase(budgetId) { SyncSchema.putState(it, BankSyncFailure.STATE_KEY, BankSyncFailure.encode(failures)) }
     }
 
     /**
@@ -1361,9 +1356,6 @@ class SyncCoordinator(
     companion object {
         /** How long after a successful sync the app skips the sync it starts on its own (launch, return): 30 minutes. */
         const val AUTO_SYNC_SKIP_MS = 30 * 60 * 1_000L
-
-        private const val BANK_FAILURES = "bankSyncFailures"
-        private val bankFailureJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
         private const val LEGACY_TOKEN = "actual.token"
         private const val MAX_SYNC_ROUNDS = 5

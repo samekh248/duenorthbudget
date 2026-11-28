@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -47,6 +48,7 @@ class PullSyncContentTest {
     private var startsSyncing = false
     private var details = 0
     private var dismissed = 0
+    private var reconnected = 0
     private val failed = BankSyncUi(running = false, failures = listOf(BankSyncFailure("Card", "fetch did not finish")))
 
     private fun show() {
@@ -58,7 +60,7 @@ class PullSyncContentTest {
                 }, onBankSync = { bankSynced++ }, onDetails = { details++ }, onDismissFailure = {
                     dismissed++
                     ui = ui.copy(failure = null)
-                }) { modifier ->
+                }, onReconnect = { reconnected++ }) { modifier ->
                     LazyColumn(modifier.testTag("page")) {
                         items(40) { MetroText("row $it", Metro.typography.body, Modifier.fillMaxWidth().padding(12.dp)) }
                     }
@@ -230,6 +232,29 @@ class PullSyncContentTest {
         compose.onNodeWithTag("pull-sync-strip").performClick()
         assertEquals(1, details)
         assertEquals(0, dismissed)
+    }
+
+    // A bank whose sign-in lapsed: the strip names the bank, and its reconnect opens SimpleFIN without opening the details.
+    @Test
+    fun aLapsedBankSignInsStripReconnectsInOneTap() {
+        ui = ui.copy(failure = reconnectSample())
+        show()
+        compose.onNodeWithTag("pull-sync-strip-title", useUnmergedTree = true).assertTextEquals("reconnect Chase")
+        compose
+            .onAllNodesWithTag("pull-sync-strip-line", useUnmergedTree = true)[0]
+            .assertTextEquals("2 accounts stopped syncing")
+        compose.onNodeWithTag("pull-sync-strip-reconnect").performClick()
+        assertEquals(1, reconnected)
+        assertEquals(0, details)
+        assertEquals(0, dismissed)
+    }
+
+    // A failure no reconnect mends offers none.
+    @Test
+    fun aStripWithNothingToReconnectOffersNone() {
+        ui = ui.copy(failure = failed)
+        show()
+        compose.onNodeWithTag("pull-sync-strip-reconnect").assertDoesNotExist()
     }
 
     // The strip's × dismisses it.

@@ -1,5 +1,7 @@
 package app.duenorth.budget.core
 
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -21,6 +23,8 @@ data class BankLinkedAccount(
     val bankAccountId: String,
     /** GoCardless's requisition, kept in the account's `banks` row as `bank_id`; null for the others. */
     val requisitionId: String? = null,
+    /** The bank the link goes through, as its `banks` row names it ("Chase"); null when the row has no name. */
+    val bankName: String? = null,
 )
 
 interface BankSyncTransport {
@@ -413,7 +417,7 @@ class BankSyncBook(
             session
                 .query(
                     """
-                    SELECT a.id, a.name, a.account_id, a.account_sync_source, b.bank_id
+                    SELECT a.id, a.name, a.account_id, a.account_sync_source, b.bank_id, b.name AS bank_name
                     FROM accounts a LEFT JOIN banks b ON b.id = a.bank
                     WHERE a.id = ? AND IFNULL(a.tombstone, 0) = 0
                     """.trimIndent(),
@@ -428,6 +432,7 @@ class BankSyncBook(
             syncSource = source,
             bankAccountId = bankId,
             requisitionId = row.str("bank_id")?.takeIf { source == BankProvider.GOCARDLESS.syncSource },
+            bankName = row.str("bank_name")?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 
@@ -546,7 +551,14 @@ class BankSyncBook(
                 error: Exception,
             ) {
                 val message = (error as? BankSyncException)?.message ?: STORE_FAILED
-                val failure = BankSyncFailure(account.name, message, account.accountId, (error as? BankSyncException)?.fix)
+                val failure =
+                    BankSyncFailure(
+                        account.name,
+                        message,
+                        account.accountId,
+                        (error as? BankSyncException)?.fix,
+                        account.bankName.orEmpty(),
+                    )
                 failures += failure
                 onFailure(failure)
             }
@@ -620,7 +632,76 @@ data class BankSyncFailure(
     val message: String,
     val accountId: String = "",
     val fix: BankSyncFix? = null,
-)
+    /** The bank the account syncs through ("Chase"), so the failures one lapsed sign-in caused read as one; empty when unknown. */
+    val bankName: String = "",
+) {
+    companion object {
+        /** Where the last bank sync's failures are kept in the budget's `sync_state`, until the next one or a dismiss. */
+        const val STATE_KEY = "bankSyncFailures"
+
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /** The failures kept under [STATE_KEY]; empty when there are none or they can't be read. */
+        fun decode(raw: String?): List<BankSyncFailure> =
+            raw?.let { runCatching { json.decodeFromString<List<BankSyncFailure>>(it) }.getOrNull() }.orEmpty()
+
+        fun encode(failures: List<BankSyncFailure>): String = json.encodeToString(failures)
+    }
+}
+
+/**
+ * A bank whose sign-in at SimpleFIN Bridge lapsed, and the accounts it stopped: one lapsed sign-in stops every account
+ * at that bank, so they are mended together, by signing in to the bank again at SimpleFIN Bridge.
+ */
+data class BankReconnect(
+    /** The bank's name, or the account's own when the bank's isn't known. */
+    val bank: String,
+    val accounts: List<BankSyncFailure>,
+) {
+    val accountNames: List<String> get() = accounts.map { it.accountName }
+
+    companion object {
+        /** The banks among [failures] that need a new sign-in at SimpleFIN Bridge, in the order their first account failed. */
+        fun of(failures: List<BankSyncFailure>): List<BankReconnect> =
+            failures
+                .filter { it.fix == BankSyncFix.SIMPLEFIN }
+                .groupBy { it.bankName.ifBlank { it.accountName } }
+                .map { (bank, accounts) -> BankReconnect(bank, accounts) }
+    }
+}
+
+/** The words for a bank that needs a new sign-in at SimpleFIN Bridge, wherever the app shows it. */
+object BankReconnectCopy {
+    const val OPEN = "reconnect"
+    const val OPEN_BRIDGE = "open SimpleFIN"
+    const val SYNC_AGAIN = "sync again"
+    const val HEADING = "reconnect at SimpleFIN"
+    const val HOW = "Sign in to the bank again at SimpleFIN Bridge, then sync again here."
+
+    fun title(bank: String) = "reconnect $bank"
+
+    /** Several banks: "reconnect 2 banks". */
+    fun titleOf(reconnects: List<BankReconnect>) = reconnects.singleOrNull()?.let { title(it.bank) } ?: "reconnect ${reconnects.size} banks"
+
+    fun accounts(names: List<String>) =
+        when (names.size) {
+            0 -> ""
+            1 -> names[0]
+            2 -> "${names[0]} and ${names[1]}"
+            else -> names.dropLast(1).joinToString(", ") + ", and " + names.last()
+        }
+
+    /** What stopped, on the strip and the page: "Checking and Card stopped syncing". */
+    fun stopped(reconnect: BankReconnect) = "${accounts(reconnect.accountNames)} stopped syncing"
+
+    /** The same in a line too short for names: "2 accounts stopped syncing". */
+    fun stoppedShort(reconnect: BankReconnect) =
+        reconnect.accountNames.singleOrNull()?.let { "$it stopped syncing" } ?: "${reconnect.accounts.size} accounts stopped syncing"
+
+    /** The assistant's headline. */
+    fun headline(reconnect: BankReconnect) =
+        "${reconnect.bank} wants you to sign in again at SimpleFIN Bridge. Until then ${accounts(reconnect.accountNames)} can't sync."
+}
 
 class FakeBankSyncTransport(
     private val rows: List<ParsedImportRow>,

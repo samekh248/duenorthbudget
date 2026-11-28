@@ -367,6 +367,63 @@ class AssistantTest {
     }
 
     @Test
+    fun aBankWhoseSignInLapsedAsksOnceForEveryAccountItStopped() {
+        db { session ->
+            session.exec("INSERT INTO banks (id, bank_id, name, tombstone) VALUES ('bank-chase', 'chase.com', 'Chase', 0)")
+            session.exec(
+                "UPDATE accounts SET account_sync_source = 'simpleFin', account_id = 'sf-' || id, bank = 'bank-chase' WHERE id IN ('visa', 'checking')",
+            )
+            val transport =
+                object : BankSyncTransport {
+                    override fun fetchTransactions(
+                        serverAddress: String,
+                        token: String,
+                        bankAccountId: String,
+                        startDateIso: String,
+                    ): List<ParsedImportRow> = throw SimpleFinError.of("ACCOUNT_NEEDS_ATTENTION")
+                }
+            val summary =
+                BankSyncBook(session, transport).syncAll("https://example.test", "token", TODAY, 1L, {
+                    java.util.UUID
+                        .randomUUID()
+                        .toString()
+                })
+            assertEquals(listOf("Chase", "Chase"), summary.failures.map { it.bankName })
+            // The failures are kept where a sync leaves them; the assistant reads them from there.
+            SyncSchema.putState(session, BankSyncFailure.STATE_KEY, BankSyncFailure.encode(summary.failures))
+            val findings = read(session).findings.filter { it.kind.group == FindingGroup.ACCOUNTS }
+            val reconnect = findings.single { it.kind == FindingKind.RECONNECT_BANK }
+            assertEquals(listOf(FindingAction.OpenSimpleFin, FindingAction.SyncBank), reconnect.actions.take(2))
+            assertTrue(reconnect.headline, reconnect.headline.startsWith("Chase wants you to sign in again"))
+            assertTrue(reconnect.headline, "Visa" in reconnect.headline && "Checking" in reconnect.headline)
+            // The reconnect says why they are stale, so they are not flagged stale as well.
+            assertTrue(findings.none { it.kind == FindingKind.STALE_SYNC })
+            // A clean sync (or a dismissed failure) clears the kept failures, and the reconnect with them.
+            SyncSchema.putState(session, BankSyncFailure.STATE_KEY, BankSyncFailure.encode(emptyList()))
+            assertTrue(read(session).findings.none { it.kind == FindingKind.RECONNECT_BANK })
+        }
+    }
+
+    @Test
+    fun reconnectsGroupByBankAndKeepTheirOrder() {
+        val failures =
+            listOf(
+                BankSyncFailure("Card", SimpleFinError.NEEDS_ATTENTION, "card", BankSyncFix.SIMPLEFIN, "Chase"),
+                BankSyncFailure("Savings", SimpleFinError.ACCOUNT_MISSING, "savings", BankSyncFix.RELINK, "Ally"),
+                BankSyncFailure("Loan", SimpleFinError.NEEDS_ATTENTION, "loan", BankSyncFix.SIMPLEFIN),
+                BankSyncFailure("Checking", SimpleFinError.NEEDS_ATTENTION, "checking", BankSyncFix.SIMPLEFIN, "Chase"),
+            )
+        val reconnects = BankReconnect.of(failures)
+        assertEquals(listOf("Chase", "Loan"), reconnects.map { it.bank })
+        assertEquals(listOf("Card", "Checking"), reconnects.first().accountNames)
+        assertEquals("reconnect 2 banks", BankReconnectCopy.titleOf(reconnects))
+        assertEquals("Card and Checking stopped syncing", BankReconnectCopy.stopped(reconnects.first()))
+        assertEquals("2 accounts stopped syncing", BankReconnectCopy.stoppedShort(reconnects.first()))
+        // Failures kept by an older app, with no bank name, still read.
+        assertEquals("", BankSyncFailure.decode("[{\"accountName\":\"Card\",\"message\":\"x\"}]").single().bankName)
+    }
+
+    @Test
     fun bankSyncKeepsTheBanksBalance() {
         db { session ->
             session.exec("UPDATE accounts SET account_sync_source = 'simpleFin', account_id = 'b-1' WHERE id = 'checking'")

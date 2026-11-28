@@ -30,6 +30,8 @@ internal fun BankSyncReportRoute(
         onSimpleFin = { openWebPage(context, SimpleFinError.BRIDGE_URL) },
         onFix = model.bankLink::repair,
         onUnlink = model.bankSync::askUnlink,
+        onReconnect = { openWebPage(context, SimpleFinError.BRIDGE_URL) },
+        onSyncAgain = model.bankSync::syncAll,
     )
 }
 

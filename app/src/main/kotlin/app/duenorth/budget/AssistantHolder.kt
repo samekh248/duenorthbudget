@@ -115,6 +115,8 @@ class AssistantHolder internal constructor(
             is FindingAction.CoverCategory -> return envelopes.openCover(action.categoryId)
             FindingAction.HoldForNext -> return envelopes.showHold()
             FindingAction.OpenSchedules -> return schedules.open()
+            // SimpleFIN Bridge opens in the browser, from the page; nothing in the budget changes.
+            FindingAction.OpenSimpleFin -> return
             FindingAction.SyncBank -> {
                 // Hidden while the sync runs; the reload after it shows the account again if it is still behind.
                 update { it.copy(settling = it.settling + finding.key) }
@@ -180,6 +182,7 @@ class AssistantHolder internal constructor(
                             is FindingAction.CoverCategory,
                             FindingAction.HoldForNext,
                             FindingAction.OpenSchedules,
+                            FindingAction.OpenSimpleFin,
                             -> WriteResult.Saved
                         }
                     }

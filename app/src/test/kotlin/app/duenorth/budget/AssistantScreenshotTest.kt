@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import app.duenorth.budget.core.AssistantCopy
 import app.duenorth.budget.core.AssistantReport
+import app.duenorth.budget.core.BankReconnect
+import app.duenorth.budget.core.BankReconnectCopy
 import app.duenorth.budget.core.BudgetMode
 import app.duenorth.budget.core.CategoryRow
 import app.duenorth.budget.core.Currencies
@@ -149,6 +151,31 @@ class AssistantScreenshotTest {
             report = AssistantReport(sampleAssistantSchedules().findings.drop(2)),
             expanded = setOf(FindingKind.RECURRING, FindingKind.LOOKALIKE_PAYEE),
         )
+
+    // A bank whose sign-in lapsed at SimpleFIN: one card for Chase naming both accounts, SimpleFIN a tap away.
+    @Test
+    fun reconnectLight() = snap("assistant_reconnect_light", dark = false, report = reconnectReport())
+
+    @Test
+    fun reconnectDark() = snap("assistant_reconnect_dark", dark = true, report = reconnectReport())
+
+    private fun reconnectReport(): AssistantReport {
+        val chase = BankReconnect.of(reconnectSample().failures).single()
+        return AssistantReport(
+            listOf(
+                Finding(
+                    key = "reconnect:Chase|card,checking",
+                    kind = FindingKind.RECONNECT_BANK,
+                    sure = FindingSure.HIGH,
+                    headline = BankReconnectCopy.headline(chase),
+                    sides = emptyList(),
+                    reasons = emptyList(),
+                    actions = listOf(FindingAction.OpenSimpleFin, FindingAction.SyncBank, FindingAction.Dismiss(AssistantCopy.LATER)),
+                    accountId = "checking",
+                ),
+            ),
+        )
+    }
 
     @Test
     fun workingLight() = snapWorking("assistant_working_light", dark = false)
