@@ -51,6 +51,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import app.duenorth.budget.core.BankReconnect
+import app.duenorth.budget.core.BankReconnectCopy
 import app.duenorth.budget.design.components.AppGlyph
 import app.duenorth.budget.design.components.AppGlyphIcon
 import app.duenorth.budget.design.components.MetroButton
@@ -132,6 +134,8 @@ fun PullSyncPanel(
     onDetails: () -> Unit = {},
     /** Clears the failed bank sync, and the strip with it. */
     onDismissFailure: () -> Unit = {},
+    /** Opens SimpleFIN Bridge, where a bank whose sign-in lapsed is signed in to again. */
+    onReconnect: () -> Unit = {},
     /** Bounce the panel down and back up once, so someone new sees it is there; [onPeeked] says it played. */
     peek: Boolean = false,
     onPeeked: () -> Unit = {},
@@ -254,7 +258,7 @@ fun PullSyncPanel(
         if (folded && requested != Requested.NONE) {
             PullSyncSyncing()
         } else if (folded && failure != null) {
-            PullSyncStrip(failure, onDetails = onDetails, onDismiss = onDismissFailure)
+            PullSyncStrip(failure, onDetails = onDetails, onDismiss = onDismissFailure, onReconnect = onReconnect)
         }
         val shownDp = with(density) { revealed.value.toDp() }
         Box(
@@ -285,6 +289,10 @@ fun PullSyncPanel(
                 onDismissFailure = {
                     settle(false)
                     onDismissFailure()
+                },
+                onReconnect = {
+                    settle(false)
+                    onReconnect()
                 },
                 modifier =
                     Modifier
@@ -364,6 +372,7 @@ internal fun PullSyncSheet(
     modifier: Modifier = Modifier,
     onDetails: () -> Unit = {},
     onDismissFailure: () -> Unit = {},
+    onReconnect: () -> Unit = {},
     /** A second pull has stretched the panel far enough that letting go syncs. */
     armed: Boolean = false,
 ) {
@@ -375,7 +384,7 @@ internal fun PullSyncSheet(
             .padding(top = 4.dp),
     ) {
         val failure = ui.failure
-        if (failure != null && !ui.syncing) PullSyncFailure(failure, onDetails, onDismissFailure)
+        if (failure != null && !ui.syncing) PullSyncFailure(failure, onDetails, onDismissFailure, onReconnect)
         if (ui.canSync) {
             MetroButtonGrid(Modifier.padding(horizontal = MetroDimens.Gutter).padding(top = MetroDimens.Row)) {
                 MetroButton(PullSyncCopy.SYNC_NOW, Modifier.testTag("pull-sync-now")) { if (!ui.syncing) onSync() }
@@ -508,12 +517,14 @@ private fun PullSyncStrip(
     failure: BankSyncUi,
     onDetails: () -> Unit,
     onDismiss: () -> Unit,
+    onReconnect: () -> Unit,
 ) {
     PullSyncFailureRow(
         failure,
         shown = 1,
         onDetails = onDetails,
         onDismiss = onDismiss,
+        onReconnect = onReconnect,
         tag = "pull-sync-strip",
         modifier =
             Modifier
@@ -529,12 +540,14 @@ private fun PullSyncFailure(
     failure: BankSyncUi,
     onDetails: () -> Unit,
     onDismiss: () -> Unit,
+    onReconnect: () -> Unit,
 ) {
     PullSyncFailureRow(
         failure,
         shown = SHOWN_FAILURES,
         onDetails = onDetails,
         onDismiss = onDismiss,
+        onReconnect = onReconnect,
         tag = "pull-sync-failure",
         modifier = Modifier.padding(top = 4.dp).testTag("pull-sync-failure"),
     )
@@ -542,7 +555,9 @@ private fun PullSyncFailure(
 
 /**
  * A failed sync's row: its headline in the error colour, the accounts that failed, and an × on
- * the right that dismisses it. A tap anywhere else on the row opens the full page.
+ * the right that dismisses it. A tap anywhere else on the row opens the full page. When a bank's
+ * sign-in at SimpleFIN Bridge lapsed, the row says which bank to reconnect, names the accounts
+ * that stopped, and offers reconnect beside the ×, which opens SimpleFIN Bridge in one tap.
  */
 @Composable
 private fun PullSyncFailureRow(
@@ -550,13 +565,16 @@ private fun PullSyncFailureRow(
     shown: Int,
     onDetails: () -> Unit,
     onDismiss: () -> Unit,
+    onReconnect: () -> Unit,
     /** Tags the row's parts, so the strip's and the panel's can be told apart. */
     tag: String,
     modifier: Modifier = Modifier,
 ) {
-    val lines =
-        failure.failures.take(shown).map(BankSyncCopy::failure) +
-            listOfNotNull((failure.failures.size - shown).takeIf { it > 0 }?.let(BankSyncCopy::more))
+    val reconnects = BankReconnect.of(failure.failures)
+    val waiting = reconnects.flatMap { it.accounts }.toSet()
+    val all = reconnects.map(BankReconnectCopy::stoppedShort) + failure.failures.filterNot { it in waiting }.map(BankSyncCopy::failure)
+    val lines = all.take(shown) + listOfNotNull((all.size - shown).takeIf { it > 0 }?.let(BankSyncCopy::more))
+    val headline = if (reconnects.isEmpty()) failure.headline() else BankReconnectCopy.titleOf(reconnects)
     Row(
         modifier
             .fillMaxWidth()
@@ -567,7 +585,7 @@ private fun PullSyncFailureRow(
         AppGlyphIcon(AppGlyph.Sync, Metro.colors.error, size = 16.dp)
         Column(Modifier.padding(start = 10.dp).weight(1f)) {
             MetroText(
-                failure.headline(),
+                headline,
                 Metro.typography.body,
                 Modifier.testTag("$tag-title"),
                 color = Metro.colors.error,
@@ -581,6 +599,19 @@ private fun PullSyncFailureRow(
                     color = Metro.colors.secondary,
                     maxLines = 1,
                 )
+            }
+        }
+        if (reconnects.isNotEmpty()) {
+            Box(
+                Modifier
+                    .defaultMinSize(minHeight = MetroDimens.TouchTarget)
+                    .clickable(role = Role.Button, onClick = onReconnect)
+                    .semantics { contentDescription = BankReconnectCopy.titleOf(reconnects) + " at SimpleFIN" }
+                    .padding(horizontal = 8.dp)
+                    .testTag("$tag-reconnect"),
+                contentAlignment = Alignment.Center,
+            ) {
+                MetroText(BankReconnectCopy.OPEN, Metro.typography.body, color = Metro.accent.text, maxLines = 1)
             }
         }
         Box(

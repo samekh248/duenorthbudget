@@ -257,12 +257,20 @@ class ShellScreenshotTest {
     @Test
     fun bankSyncReportDark() = reportSnap("bank_sync_report_dark", dark = true)
 
+    // Two Chase accounts stopped by one lapsed sign-in: the page leads with reconnecting Chase, once for both.
+    @Test
+    fun bankSyncReconnectLight() = reportSnap("bank_sync_reconnect_light", dark = false, reconnectSample())
+
+    @Test
+    fun bankSyncReconnectDark() = reportSnap("bank_sync_reconnect_dark", dark = true, reconnectSample())
+
     private fun reportSnap(
         name: String,
         dark: Boolean,
+        shown: BankSyncUi? = null,
     ) {
         val ui =
-            BankSyncUi(
+            shown ?: BankSyncUi(
                 running = false,
                 started = listOf("Checking", "Joint checking", "Credit card", "Savings"),
                 failures =

@@ -252,6 +252,7 @@ enum class FindingKind(
     MISSED_SCHEDULE(FindingGroup.SCHEDULES, "missed bills", "a schedule's day went by with nothing posted"),
     PRICE_CHANGE(FindingGroup.SCHEDULES, "price changed", "bills that now cost something else"),
     RECURRING(FindingGroup.SCHEDULES, "no schedule yet", "payments that come every month"),
+    RECONNECT_BANK(FindingGroup.ACCOUNTS, "reconnect banks", "banks that want a new sign-in at SimpleFIN"),
     BANK_BALANCE(FindingGroup.ACCOUNTS, "balance mismatch", "the bank's balance and yours differ"),
     STALE_SYNC(FindingGroup.ACCOUNTS, "bank sync stale", "linked accounts that stopped syncing"),
     RECONCILE(FindingGroup.ACCOUNTS, "time to reconcile", "not checked against a statement lately"),
@@ -414,6 +415,11 @@ sealed interface FindingAction {
     /** Fetches every linked account from the bank. */
     data object SyncBank : FindingAction {
         override val label = AssistantCopy.SYNC_NOW
+    }
+
+    /** Opens SimpleFIN Bridge, where a bank's lapsed sign-in is mended; the app changes nothing. */
+    data object OpenSimpleFin : FindingAction {
+        override val label = BankReconnectCopy.OPEN_BRIDGE
     }
 
     /** Opens the transaction's form. */

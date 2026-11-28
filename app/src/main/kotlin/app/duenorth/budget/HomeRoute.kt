@@ -3,8 +3,11 @@ package app.duenorth.budget
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import app.duenorth.budget.core.FindingAction
 import app.duenorth.budget.core.FormatOptions
 import app.duenorth.budget.core.PinnedCategories
+import app.duenorth.budget.core.SimpleFinError
 
 // The pages of the home pivot, each wired to the view model. DueNorthApp picks one per route.
 
@@ -14,6 +17,7 @@ internal fun HomeRoute(
     model: ShellViewModel,
     modifier: Modifier,
 ) {
+    val context = LocalContext.current
     HomePivot(
         shell = state.editingShell(),
         loading = state.loading,
@@ -31,7 +35,14 @@ internal fun HomeRoute(
         onGetStarted = model.getStarted::open,
         onHideGetStarted = model.getStarted::hide,
         assistant = state.assistant,
-        onAssistant = model.assistant::act,
+        onAssistant = { finding, action ->
+            // A bank's lapsed sign-in is mended at SimpleFIN Bridge, in the browser.
+            if (action == FindingAction.OpenSimpleFin) {
+                openWebPage(context, SimpleFinError.BRIDGE_URL)
+            } else {
+                model.assistant.act(finding, action)
+            }
+        },
         onAssistantMore = model.assistant::toggleExpanded,
         closeOut = state.closeOut.summary?.let { CloseOutCard(it, state.closeOut.summaryClosed) },
         onCloseOut = model.closeOut::open,

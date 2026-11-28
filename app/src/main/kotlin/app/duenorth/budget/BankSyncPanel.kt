@@ -28,6 +28,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import app.duenorth.budget.core.BankLinkCopy
+import app.duenorth.budget.core.BankReconnect
+import app.duenorth.budget.core.BankReconnectCopy
 import app.duenorth.budget.core.BankSyncFailure
 import app.duenorth.budget.core.BankSyncFix
 import app.duenorth.budget.design.components.AppGlyph
@@ -116,6 +118,10 @@ fun BankSyncReportScreen(
     onFix: (BankSyncFailure) -> Unit = {},
     /** A failed account's unlink: its bank link goes, the account and its transactions stay. */
     onUnlink: (BankSyncFailure) -> Unit = {},
+    /** Opens SimpleFIN Bridge for a bank whose sign-in lapsed. */
+    onReconnect: (BankReconnect) -> Unit = {},
+    /** Sync again, once the bank is signed in to again. */
+    onSyncAgain: () -> Unit = {},
 ) {
     val colors = Metro.colors
     val failures = ui?.failures.orEmpty().associateBy { it.accountName }
@@ -123,6 +129,8 @@ fun BankSyncReportScreen(
     val failed = names.filter { it in failures }
     val fetching = ui?.accountName?.takeIf { ui.running && it !in failures }
     val synced = names.filter { it !in failures && it != fetching }
+    val reconnects = if (ui?.running == true) emptyList() else BankReconnect.of(ui?.failures.orEmpty())
+    val waiting = reconnects.flatMap { it.accountNames }.toSet()
     LazyColumn(
         modifier
             .fillMaxSize()
@@ -157,9 +165,20 @@ fun BankSyncReportScreen(
         if (ui != null && names.isEmpty() && !ui.running) {
             item(key = "none") { MetroText(BankSyncCopy.NONE_STARTED, Metro.typography.body, color = colors.secondary) }
         }
-        if (failed.isNotEmpty()) {
+        // A bank whose sign-in lapsed comes first, once for all its accounts: it is the one fix the person must make.
+        if (reconnects.isNotEmpty()) {
+            item(key = "reconnect") { ReportHeading(BankReconnectCopy.HEADING) }
+            reconnects.forEachIndexed { i, reconnect ->
+                item(key = "reconnect-${reconnect.bank}") {
+                    ReconnectLine(reconnect, ledgerBanded(i), onOpen = { onReconnect(reconnect) }, onSyncAgain = onSyncAgain)
+                }
+            }
+        }
+        // The accounts a reconnect covers are named there, so this list keeps only the rest.
+        val others = failed.filter { it !in waiting }
+        if (others.isNotEmpty()) {
             item(key = "failed") { ReportHeading(BankSyncCopy.FAILED_HEADING) }
-            failed.forEachIndexed { i, name ->
+            others.forEachIndexed { i, name ->
                 val failure = failures.getValue(name)
                 item(key = "failed-$name") {
                     ReportLine(
@@ -186,6 +205,31 @@ fun BankSyncReportScreen(
             }
         }
         item(key = "end") { Spacer(Modifier.height(MetroDimens.Grid)) }
+    }
+}
+
+/** A bank to sign in to again at SimpleFIN Bridge: which one, the accounts it stopped, how, and the two buttons. */
+@Composable
+private fun ReconnectLine(
+    reconnect: BankReconnect,
+    banded: Boolean,
+    onOpen: () -> Unit,
+    onSyncAgain: () -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .ledgerFill(if (banded) ledgerBand else Color.Transparent)
+            .padding(vertical = 6.dp)
+            .testTag("bank-sync-reconnect-${reconnect.bank}"),
+    ) {
+        MetroText(BankReconnectCopy.title(reconnect.bank), Metro.typography.body, maxLines = 2)
+        MetroText(BankReconnectCopy.stopped(reconnect), Metro.typography.caption, color = Metro.colors.error, maxLines = 3)
+        MetroText(BankReconnectCopy.HOW, Metro.typography.caption, color = Metro.colors.secondary, maxLines = 3)
+        MetroButtonGrid(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
+            MetroButton(BankReconnectCopy.OPEN_BRIDGE, Modifier.testTag("bank-sync-reconnect-open-${reconnect.bank}"), onOpen)
+            MetroButton(BankReconnectCopy.SYNC_AGAIN, Modifier.testTag("bank-sync-reconnect-sync-${reconnect.bank}"), onSyncAgain)
+        }
     }
 }
 

@@ -44,6 +44,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.duenorth.budget.core.BudgetClock
 import app.duenorth.budget.core.BudgetLibrary
 import app.duenorth.budget.core.HttpActualTransport
+import app.duenorth.budget.core.SimpleFinError
 import app.duenorth.budget.core.SyncCoordinator
 import app.duenorth.budget.core.ThemeMode
 import app.duenorth.budget.design.MotionPolicy
@@ -548,6 +549,7 @@ fun DueNorthApp(model: ShellViewModel) {
                             modifier = turned,
                             onDetails = model.bankSync::openReport,
                             onDismissFailure = model.bankSync::dismiss,
+                            onReconnect = { openWebPage(context, SimpleFinError.BRIDGE_URL) },
                             // A fresh install's first look at the budget bounces the panel once, so it is found.
                             peek = peekPending && state.route == ShellRoute.Home && state.homeSection == ScreenBar.HOME_BUDGET,
                             onPeeked = {

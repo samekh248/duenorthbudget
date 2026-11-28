@@ -51,9 +51,50 @@ internal object AccountChecks {
                         bankBalance = row.str("balance_current")?.toLongOrNull(),
                     )
                 }
-        return balance(session, accounts, today, zone) + stale(accounts, today, zone) + reconcile(session, accounts, today) +
+        val reconnects = reconnects(session, accounts)
+        // An account a lapsed bank sign-in stopped is stale for that reason: the reconnect says so, and how to mend it.
+        val waiting = reconnects.flatMap { it.accounts }.map { it.accountId }.toSet()
+        return reconnects.map(::reconnect) + balance(session, accounts, today, zone) +
+            stale(accounts.filter { it.id !in waiting }, today, zone) + reconcile(session, accounts, today) +
             oldUncleared(accounts, fed, uncleared, today)
     }
+
+    /**
+     * The banks the last bank sync found wanting a new sign-in at SimpleFIN Bridge, among the open accounts. Gone once
+     * a bank sync runs clean, or the failed sync is dismissed.
+     */
+    private fun reconnects(
+        session: SqlSession,
+        accounts: List<Account>,
+    ): List<BankReconnect> {
+        val open = accounts.map { it.id }.toSet()
+        val failures =
+            BankSyncFailure
+                .decode(runCatching { SyncSchema.state(session, BankSyncFailure.STATE_KEY) }.getOrNull())
+                .filter { it.accountId in open }
+        return BankReconnect.of(failures)
+    }
+
+    /** One finding per bank, naming every account its lapsed sign-in stopped, with SimpleFIN Bridge a tap away. */
+    private fun reconnect(reconnect: BankReconnect): Finding =
+        Finding(
+            key =
+                AssistantBook.key(
+                    "reconnect",
+                    reconnect.bank,
+                    reconnect.accounts
+                        .map { it.accountId }
+                        .sorted()
+                        .joinToString(","),
+                ),
+            kind = FindingKind.RECONNECT_BANK,
+            sure = FindingSure.HIGH,
+            headline = BankReconnectCopy.headline(reconnect),
+            sides = emptyList(),
+            reasons = emptyList(),
+            actions = listOf(FindingAction.OpenSimpleFin, FindingAction.SyncBank, FindingAction.Dismiss(AssistantCopy.LATER)),
+            accountId = reconnect.accounts.first().accountId,
+        )
 
     /**
      * A linked account that synced lately whose bank balance is neither its register's balance nor its cleared

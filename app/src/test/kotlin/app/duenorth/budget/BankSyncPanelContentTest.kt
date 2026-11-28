@@ -51,14 +51,38 @@ class BankSyncPanelContentTest {
         val bridged = mutableListOf<BankSyncFailure>()
         val ui = BankSyncUi(running = false, failures = listOf(attention, token, down, signIn))
         compose.setContent { MetroTheme { BankSyncReportScreen(ui, onSimpleFin = { bridged += it }, onFix = { fixed += it }) } }
-        listOf("Card", "Joint", "Savings").forEach {
+        listOf("Joint", "Savings").forEach {
             compose.onNodeWithTag("bank-sync-simplefin-$it").assert(hasText(BankSyncCopy.FIX_SIMPLEFIN)).performClick()
         }
+        // A lapsed sign-in is mended by its bank's reconnect, above the list, so the account isn't listed again.
+        compose.onNodeWithTag("bank-sync-reconnect-open-Card").assertExists()
+        assertEquals(0, compose.onAllNodesWithTagCount("bank-sync-report-Card"))
         assertEquals(0, compose.onAllNodesWithTagCount("bank-sync-simplefin-Loan"))
         compose.onNodeWithTag("bank-sync-fix-Joint").assert(hasText(BankSyncCopy.FIX_TOKEN)).performClick()
         listOf("Card", "Savings", "Loan").forEach { assertEquals(0, compose.onAllNodesWithTagCount("bank-sync-fix-$it")) }
-        assertEquals(listOf(attention, token, down), bridged)
+        assertEquals(listOf(token, down), bridged)
         assertEquals(listOf(token), fixed)
+    }
+
+    // One lapsed sign-in at Chase stops two accounts: the page asks once to reconnect Chase, with SimpleFIN and sync again.
+    @Test
+    fun reportAsksOnceToReconnectEachBank() {
+        val opened = mutableListOf<String>()
+        var synced = 0
+        compose.setContent {
+            MetroTheme { BankSyncReportScreen(reconnectSample(), onReconnect = { opened += it.bank }, onSyncAgain = { synced++ }) }
+        }
+        compose
+            .onNodeWithTag("bank-sync-reconnect-Chase")
+            .assert(hasAnyDescendant(hasText("reconnect Chase")))
+            .assert(hasAnyDescendant(hasText("Everyday checking and Sapphire card stopped syncing")))
+        compose.onNodeWithTag("bank-sync-reconnect-open-Chase").performClick()
+        compose.onNodeWithTag("bank-sync-reconnect-sync-Chase").performClick()
+        assertEquals(listOf("Chase"), opened)
+        assertEquals(1, synced)
+        // Ally's lost account still has its own line and fixes.
+        compose.onNodeWithTag("bank-sync-fix-Ally savings").assertExists()
+        assertEquals(0, compose.onAllNodesWithTagCount("bank-sync-reconnect-Ally Bank"))
     }
 
     // Every failed account the page can name by id offers unlink beside its fix, after a single failed sync.
