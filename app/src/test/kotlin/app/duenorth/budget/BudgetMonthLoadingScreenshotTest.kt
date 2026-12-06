@@ -15,6 +15,8 @@ import app.duenorth.budget.design.MonthWindow
 import app.duenorth.budget.design.theme.MetroStyle
 import app.duenorth.budget.design.theme.MetroTheme
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,6 +32,18 @@ import java.time.YearMonth
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [33], qualifiers = "w411dp-h891dp-xxhdpi")
 class BudgetMonthLoadingScreenshotTest {
+    // Recorded with November as this month; pinned so the month control's "this month" button doesn't appear once
+    // the run date moves past November.
+    @Before
+    fun pinCalendarMonth() {
+        CalendarMonth.pinned = NOVEMBER
+    }
+
+    @After
+    fun unpinCalendarMonth() {
+        CalendarMonth.pinned = null
+    }
+
     @Test
     fun loadingLight() = snap("budget_month_loading_light", dark = false)
 
