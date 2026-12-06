@@ -455,6 +455,43 @@ class OnboardingFlowTest {
     }
 
     @Test
+    fun aBudgetStillDownloadingTakesNoSecondPickAndBackWaits() {
+        transport.files += RemoteFile(fileId = "server-household", groupId = "g-1", name = "Household", encryptKeyId = null)
+        transport.downloads["server-household"] = budgetBytes("Household")
+        val gate = java.util.concurrent.CountDownLatch(1)
+        transport.downloadGate = gate
+        val root = root("slow-download")
+        val library = library(root)
+        val model = model(root, io = Dispatchers.IO)
+        model.onboarding.chooseServer()
+        model.onboarding.setAddress("budget.example.com")
+        model.onboarding.check()
+        awaitMain { model.state.value.route == ShellRoute.OnboardingSignIn }
+        model.onboarding.signIn(FakeTransport.PASSWORD)
+        awaitMain { model.state.value.route == ShellRoute.OnboardingFiles }
+        val file =
+            model.state.value.remoteFiles
+                .single()
+        model.onboarding.open(file)
+        awaitMain { transport.downloadCount.get() == 1 }
+        assertEquals(file, model.state.value.budgetFiles.opening)
+        // A second tap while it downloads starts nothing, and back keeps the page that says how far it got.
+        model.onboarding.open(file)
+        assertTrue(model.back())
+        assertEquals(ShellRoute.OnboardingFiles, model.state.value.route)
+        settleMain()
+        assertEquals(1, transport.downloadCount.get())
+        gate.countDown()
+        awaitMain {
+            model.state.value.shell
+                ?.budgetName == "Household"
+        }
+        assertNull(model.state.value.budgetFiles.opening)
+        assertEquals(1, transport.downloadCount.get())
+        assertEquals(listOf("Household"), library.list().map { it.name })
+    }
+
+    @Test
     fun settingUpAsksEvenWhenTheBudgetAlreadyChose() {
         // The choice syncs with the file, so a budget answered on another phone still asks while setting up.
         transport.files += RemoteFile(fileId = "server-household", groupId = "g-1", name = "Household", encryptKeyId = null)
@@ -532,10 +569,11 @@ class OnboardingFlowTest {
     private fun model(
         root: File,
         http: ProbeHttp = readyHttp,
+        io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Main,
     ): ShellViewModel {
         val library = library(root)
         val sync = SyncCoordinator(library, transport, MemorySecretStore(), clock)
-        val model = ShellViewModel(library, sync, probe = ServerProbe(http), io = Dispatchers.Main)
+        val model = ShellViewModel(library, sync, probe = ServerProbe(http), io = io)
         awaitMain { !model.state.value.loading }
         return model
     }
@@ -565,6 +603,13 @@ class OnboardingFlowTest {
         val downloads = mutableMapOf<String, ByteArray>()
         val uploads = java.util.Collections.synchronizedList(mutableListOf<String>())
 
+        /** When set, each download waits for it to open: a slow connection. */
+        @Volatile
+        var downloadGate: java.util.concurrent.CountDownLatch? = null
+        val downloadCount =
+            java.util.concurrent.atomic
+                .AtomicInteger()
+
         override fun login(
             address: String,
             password: String,
@@ -591,7 +636,11 @@ class OnboardingFlowTest {
             token: String,
             fileId: String,
             onProgress: (received: Long, total: Long) -> Unit,
-        ): ByteArray = downloads[fileId] ?: throw IOException("no files")
+        ): ByteArray {
+            downloadCount.incrementAndGet()
+            downloadGate?.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            return downloads[fileId] ?: throw IOException("no files")
+        }
 
         override fun upload(
             address: String,

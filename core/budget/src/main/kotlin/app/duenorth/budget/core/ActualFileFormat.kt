@@ -2,6 +2,9 @@ package app.duenorth.budget.core
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -31,6 +34,26 @@ object ActualFileFormat {
             }
         }
         throw IOException("no $DATABASE in the budget file")
+    }
+
+    /**
+     * `lastSyncedTimestamp` from the zip's `metadata.json`: the newest server message the uploading client had seen
+     * when it made this file. Null for a bare sqlite file, a zip without it, or a value that is not a sync stamp.
+     */
+    fun lastSyncedTimestamp(bytes: ByteArray): String? {
+        if (!isZip(bytes)) return null
+        return runCatching {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (entry.isDirectory || entry.name.substringAfterLast('/') != METADATA) continue
+                    val metadata = Json.parseToJsonElement(zip.readBytes().toString(Charsets.UTF_8)).jsonObject
+                    val stamp = metadata["lastSyncedTimestamp"]?.jsonPrimitive?.contentOrNull
+                    return@runCatching stamp?.takeIf { SyncSchema.looksLikeStamp(it) }
+                }
+                null
+            }
+        }.getOrNull()
     }
 
     /** The zip Actual expects on upload. */

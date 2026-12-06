@@ -120,6 +120,23 @@ class OnboardingScreenshotTest {
     fun filesReplacingDark() =
         snap(ShellRoute.OnboardingFiles, "budget_picker_replacing_dark", dark = true) { files(replacing = listOf("Home")) }
 
+    // A picked budget says what it is doing until it opens, and the rest of the list waits.
+    @Test
+    fun filesDownloadingLight() =
+        snap(ShellRoute.OnboardingFiles, "budget_picker_downloading_light", dark = false) { files(opening = "Household") }
+
+    @Test
+    fun filesCatchingUpLight() =
+        snap(ShellRoute.OnboardingFiles, "budget_picker_catching_up_light", dark = false) {
+            files(opening = "Household", catchingUp = true)
+        }
+
+    @Test
+    fun filesCatchingUpDark() =
+        snap(ShellRoute.OnboardingFiles, "budget_picker_catching_up_dark", dark = true) {
+            files(opening = "Household", catchingUp = true)
+        }
+
     // Opened from settings → budget: the budget already open is marked in the list.
     @Test
     fun filesFromSettingsLight() =
@@ -174,6 +191,8 @@ class OnboardingScreenshotTest {
     private fun files(
         replacing: List<String> = emptyList(),
         openId: String? = null,
+        opening: String? = null,
+        catchingUp: Boolean = false,
     ) = OnboardingFilesScreen(
         label = "home server",
         files =
@@ -187,6 +206,8 @@ class OnboardingScreenshotTest {
         onOpen = {},
         replacing = replacing,
         openId = openId,
+        opening = opening,
+        catchingUp = catchingUp,
     )
 
     private fun snap(

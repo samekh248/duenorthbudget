@@ -380,8 +380,12 @@ class OnboardingHolder internal constructor(
                     step(OnboardingStep.WELCOME, ShellRoute.Welcome)
                 }
             ShellRoute.OnboardingSignIn -> step(OnboardingStep.ADDRESS, ShellRoute.OnboardingAddress)
+            // A budget still downloading stays on its page, where it says how far it got: going back left the sign-in
+            // page waiting on that download with nothing to say why, and its budget opened later over whatever came next.
             ShellRoute.OnboardingFiles ->
-                if (settingsOrigin) {
+                if (current.budgetFiles.opening != null) {
+                    true
+                } else if (settingsOrigin) {
                     leaveSettings()
                     true
                 } else {
