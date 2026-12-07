@@ -60,7 +60,60 @@ object SyncSchema {
                 value TEXT
             )
             """.trimIndent(),
+            // Every message applied looks up the newest message for its cell. Without this index each lookup read the
+            // whole table, so a first sync that brought a budget's history slowed down with every message it applied.
+            "CREATE INDEX IF NOT EXISTS duenorth_messages_cell ON messages (dataset, row, column, timestamp)",
+            // The same lookup for the phone's own unsent change to a cell only ever reads the few pending messages.
+            "CREATE INDEX IF NOT EXISTS duenorth_messages_unsent ON messages (dataset, row, column, timestamp) WHERE pending = 1",
         )
+
+    private val stampPattern = Regex("""^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{16}$""")
+
+    /** Whether [text] is a sync timestamp in Actual's form, such as `2026-10-07T14:00:00.000Z-0000-0FF11E0000000001`. */
+    fun looksLikeStamp(text: String): Boolean = stampPattern.matches(text)
+
+    /**
+     * A file downloaded from Actual already holds every change its uploader had applied, and keeps the messages for
+     * them in Actual's own `messages_crdt` table. Copying those into [messages] as already stored on the server, and
+     * starting the next sync from [lastSynced] (or the newest copied message), means the first sync only fetches
+     * what changed since the file was uploaded, instead of the budget's whole history replayed one message at a
+     * time. When the copy and the server still differ, the merkle check in the sync finds where and fetches the rest.
+     * Returns how many messages were copied. A file this app uploaded keeps its own sync start, unless desktop has
+     * since synced past it and uploaded the file again.
+     */
+    fun seedFromActual(
+        session: SqlSession,
+        lastSynced: String?,
+    ): Int {
+        ensure(session)
+        val current = state(session, "lastRemote").orEmpty()
+        val hasCrdt =
+            session
+                .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'messages_crdt'")
+                .isNotEmpty()
+        var copied = 0
+        session.transaction {
+            if (hasCrdt) {
+                val before = session.query("SELECT COUNT(*) AS n FROM messages").firstOrNull()?.long("n") ?: 0L
+                session.exec(
+                    """
+                    INSERT OR IGNORE INTO messages (timestamp, dataset, row, column, value, pending)
+                    SELECT timestamp, dataset, row, column, CAST(value AS TEXT), 0 FROM messages_crdt
+                    """.trimIndent(),
+                )
+                val after = session.query("SELECT COUNT(*) AS n FROM messages").firstOrNull()?.long("n") ?: 0L
+                copied = (after - before).toInt()
+            }
+            val newest =
+                session
+                    .query("SELECT MAX(timestamp) AS t FROM messages WHERE pending = 0")
+                    .firstOrNull()
+                    ?.str("t")
+            val since = lastSynced?.takeIf(::looksLikeStamp) ?: newest
+            if (!since.isNullOrBlank() && since > current) writeState(session, "lastRemote", since)
+        }
+        return copied
+    }
 
     /** Columns that are numbers in Actual's schema and go on the wire as `N:`. */
     val numericColumns: Set<String> =

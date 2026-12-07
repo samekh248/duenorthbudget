@@ -263,6 +263,11 @@ internal fun OnboardingFilesRoute(
         modifier = modifier,
         replacing = state.budgets.map { it.name },
         openId = state.settings.openBudgetId,
+        opening =
+            state.budgetFiles.opening?.let { file ->
+                file.name.ifBlank { file.fileId.take(6) }
+            },
+        catchingUp = state.budgetFiles.catchingUp,
     )
 }
 
@@ -337,7 +342,10 @@ internal fun ServerRoute(
         address = state.settings.serverAddress.orEmpty(),
         signedIn = state.signedIn,
         files = state.remoteFiles,
-        status = state.syncStatus,
+        status =
+            state.budgetFiles.opening?.let { file ->
+                OnboardingScreenCopy.opening(file.name.ifBlank { file.fileId.take(6) }, state.budgetFiles.catchingUp)
+            } ?: state.syncStatus,
         error = state.serverError,
         conflictCount = state.conflicts.size,
         onConflicts = model.servers::showConflicts,

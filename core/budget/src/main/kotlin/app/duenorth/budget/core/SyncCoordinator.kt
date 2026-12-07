@@ -344,6 +344,7 @@ class SyncCoordinator(
         file: RemoteFile,
         replace: Boolean = false,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
+        onCatchingUp: () -> Unit = {},
     ): OpenResult {
         val token = syncToken() ?: return OpenResult.Failed(SyncCopy.SIGN_IN_AGAIN)
         val address = activeAddress() ?: return OpenResult.Failed(SyncCopy.ADDRESS_FAILED)
@@ -379,6 +380,7 @@ class SyncCoordinator(
                 bytes
             }
         try {
+            val lastSynced = ActualFileFormat.lastSyncedTimestamp(plain)
             library.installDownloaded(file.fileId, file.name, ActualFileFormat.database(plain))
             library.useDatabase(file.fileId) { session ->
                 // A file another phone uploaded carries that phone's sync bookkeeping; none of it is ours.
@@ -386,6 +388,8 @@ class SyncCoordinator(
                 session.exec("DELETE FROM conflicts")
                 SyncSchema.putState(session, "lastFailure", "")
                 SyncSchema.putState(session, "lastSuccessEpoch", "")
+                // What the file already holds is not fetched again: the first sync starts where the file left off.
+                SyncSchema.seedFromActual(session, lastSynced)
                 SyncSchema.restorePending(session, unsent)
                 SyncSchema.putState(session, "cloudFileId", file.fileId)
                 SyncSchema.putState(session, "groupId", file.groupId)
@@ -404,6 +408,7 @@ class SyncCoordinator(
             return OpenResult.Failed(SyncCopy.OPEN_FAILED)
         }
         // The budget is open; a sync that fails now shows on the budget and tries again later.
+        onCatchingUp()
         runCatching { sync(file.fileId) }
         return OpenResult.Opened
     }

@@ -33,6 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -81,6 +84,12 @@ object OnboardingScreenCopy {
     const val REFRESH = "refresh"
 
     fun checking(host: String) = "checking $host"
+
+    /** What a picked server budget is doing until it opens: downloading, then catching up with the server. */
+    fun opening(
+        name: String,
+        catchingUp: Boolean,
+    ) = if (catchingUp) "opening $name · catching up with the server" else "opening $name · downloading"
 
     fun method(methods: Set<SignInMethod>): String =
         when {
@@ -423,9 +432,23 @@ fun OnboardingFilesScreen(
     replacing: List<String> = emptyList(),
     /** The budget open on this phone, marked in the list so the person can tell it from the rest. */
     openId: String? = null,
+    /** The budget being downloaded and caught up, by name; the list takes no other pick until it opens. */
+    opening: String? = null,
+    catchingUp: Boolean = false,
 ) {
     OnboardingPage(OnboardingScreenCopy.PICK, "onboarding-files", modifier) {
         MetroText(OnboardingScreenCopy.on(label), Metro.typography.subheader, color = Metro.colors.secondary)
+        if (opening != null) {
+            MetroText(
+                OnboardingScreenCopy.opening(opening, catchingUp),
+                Metro.typography.body,
+                Modifier
+                    .padding(top = MetroDimens.Row)
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("onboarding-files-opening"),
+                color = Metro.accent.text,
+            )
+        }
         if (replacing.isNotEmpty()) {
             MetroText(
                 ReplaceBudgetCopy.replaces(replacing),
@@ -460,8 +483,9 @@ fun OnboardingFilesScreen(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = MetroDimens.TouchTarget)
-                        .metroPress { onOpen(file) }
+                        .metroPress { if (opening == null) onOpen(file) }
                         .padding(vertical = MetroDimens.Row)
+                        .alpha(if (opening == null) 1f else 0.5f)
                         .testTag("onboarding-file-${file.fileId}"),
                 ) {
                     MetroText(

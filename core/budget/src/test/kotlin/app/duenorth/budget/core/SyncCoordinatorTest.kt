@@ -750,6 +750,72 @@ class SyncCoordinatorTest {
     }
 
     @Test
+    fun anActualFileOnlyFetchesWhatChangedSinceItWasUploaded() {
+        scenario {
+            val history = foodHistory(300)
+            val zipped = actualZip(crdtBudgetBytes(history), lastSynced = history.last().first)
+            val remote = server.addFile("Home", zipped)
+            history.forEach { (stamp, cell) ->
+                server.appendChangeAt(remote.fileId, stamp, cell.dataset, cell.row, cell.column, cell.value)
+            }
+            // Another device changed the amount after the file was uploaded.
+            server.appendChange(remote.fileId, "zero_budgets", "202610-c-food", "amount", "N:4321")
+            val phases = mutableListOf<String>()
+            assertNull(sync.connect(server.baseUrl, "server-secret").error)
+            val result = sync.open(remote, onProgress = { _, _ -> phases.add("download") }, onCatchingUp = { phases.add("catch up") })
+            assertEquals(OpenResult.Opened, result)
+            assertEquals("catch up", phases.last())
+            assertEquals(4_321L, assigned(remote.fileId))
+            // One request, starting where the file left off, and the tries matched without a second round.
+            assertEquals(1, server.syncRequests.size)
+            assertEquals(history.last().first, server.syncRequests.single().since)
+            assertEquals(301, allTimestamps(remote.fileId).size)
+            assertEquals("synced 3:04 pm", sync.status(remote.fileId))
+        }
+    }
+
+    @Test
+    fun anActualFileMissingSomeOfTheServersMessagesStillCatchesUp() {
+        scenario {
+            val history = foodHistory(120)
+            // The file holds only the first 80 messages and no metadata stamp; the server has all 120.
+            val kept = history.take(80)
+            val zipped = actualZip(crdtBudgetBytes(kept), lastSynced = null)
+            val remote = server.addFile("Home", zipped)
+            // A message the file never had, older than the newest it holds, as from a device that was offline.
+            val late = "2026-09-30T23:00:00.000Z-0000-0FF11E0000000001"
+            server.appendChangeAt(remote.fileId, late, "zero_budgets", "202610-c-food", "carryover", "N:1")
+            history.forEach { (stamp, cell) ->
+                server.appendChangeAt(remote.fileId, stamp, cell.dataset, cell.row, cell.column, cell.value)
+            }
+            assertEquals(OpenResult.Opened, openSignedIn(remote))
+            assertEquals(120L, assigned(remote.fileId))
+            assertEquals(121, allTimestamps(remote.fileId).size)
+            assertEquals("synced 3:04 pm", sync.status(remote.fileId))
+        }
+    }
+
+    @Test
+    fun aFileWithoutActualsMessagesStillSyncsFromTheStart() {
+        scenario {
+            val remote = server.addFile("Home", budgetBytes())
+            server.appendChange(remote.fileId, "zero_budgets", "202610-c-food", "amount", "N:1234")
+            assertEquals(OpenResult.Opened, openSignedIn(remote))
+            assertEquals(SyncClock.ZERO, server.syncRequests.first().since)
+            assertEquals(1_234L, assigned(remote.fileId))
+        }
+    }
+
+    @Test
+    fun lastSyncedTimestampIsReadFromActualsMetadata() {
+        val stamp = "2026-10-01T00:00:00.000Z-0001-0FF11E0000000001"
+        assertEquals(stamp, ActualFileFormat.lastSyncedTimestamp(actualZip(budgetBytes(), stamp)))
+        assertNull(ActualFileFormat.lastSyncedTimestamp(actualZip(budgetBytes(), "not a stamp")))
+        assertNull(ActualFileFormat.lastSyncedTimestamp(actualZip(budgetBytes(), null)))
+        assertNull(ActualFileFormat.lastSyncedTimestamp(budgetBytes()))
+    }
+
+    @Test
     fun downloadProgressIgnoresASmallerCountUntilFailure() {
         val tracker = DownloadTracker()
         tracker.onBytes(10)
@@ -998,4 +1064,62 @@ private fun sqliteBytes(
         SyncSchema.repairLinks(session)
     }
     return file.readBytes().also { file.delete() }
+}
+
+/** [count] changes to Groceries' October amount, oldest first, the last one setting it to [count]. */
+private fun foodHistory(count: Int): List<Pair<String, CellMessage>> =
+    (1..count).map { i ->
+        val counter = i.toString(16).uppercase().padStart(4, '0')
+        "2026-10-01T00:00:00.000Z-$counter-DE5470B000000001" to CellMessage("zero_budgets", "202610-c-food", "amount", "N:$i")
+    }
+
+/** A budget as Actual's desktop leaves it: every message in `messages_crdt`, and the newest value in the cell. */
+private fun crdtBudgetBytes(history: List<Pair<String, CellMessage>>): ByteArray {
+    val file = File.createTempFile("budget", ".sqlite")
+    file.writeBytes(budgetBytes())
+    JdbcSessionOpener().use(file) { session ->
+        session.exec(
+            """
+            CREATE TABLE IF NOT EXISTS messages_crdt (
+                id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL UNIQUE, dataset TEXT NOT NULL,
+                row TEXT NOT NULL, column TEXT NOT NULL, value BLOB NOT NULL
+            )
+            """.trimIndent(),
+        )
+        history.forEach { (stamp, cell) ->
+            session.exec(
+                "INSERT INTO messages_crdt (timestamp, dataset, row, column, value) VALUES (?, ?, ?, ?, ?)",
+                listOf(stamp, cell.dataset, cell.row, cell.column, cell.value),
+            )
+        }
+        val amount =
+            history
+                .last()
+                .second.value
+                .removePrefix("N:")
+                .toLong()
+        session.exec(
+            "INSERT OR REPLACE INTO zero_budgets (id, month, category, amount) VALUES (?, ?, ?, ?)",
+            listOf("202610-c-food", 202610, "c-food", amount),
+        )
+    }
+    return file.readBytes().also { file.delete() }
+}
+
+/** Actual's upload zip, with `lastSyncedTimestamp` in its metadata when given. */
+private fun actualZip(
+    database: ByteArray,
+    lastSynced: String?,
+): ByteArray {
+    val output = java.io.ByteArrayOutputStream()
+    java.util.zip.ZipOutputStream(output).use { zip ->
+        zip.putNextEntry(java.util.zip.ZipEntry("db.sqlite"))
+        zip.write(database)
+        zip.closeEntry()
+        zip.putNextEntry(java.util.zip.ZipEntry("metadata.json"))
+        val stamp = lastSynced?.let { ",\"lastSyncedTimestamp\":\"$it\"" }.orEmpty()
+        zip.write("{\"id\":\"desktop-id\",\"budgetName\":\"Home\"$stamp}".toByteArray())
+        zip.closeEntry()
+    }
+    return output.toByteArray()
 }

@@ -29,6 +29,10 @@ data class BudgetFilesUi(
     val passwordError: String? = null,
     /** The budget password is asked for every time it opens, rather than remembered. */
     val askEachTime: Boolean = true,
+    /** The server budget downloading or catching up right now; the lists take no other pick until it lands. */
+    val opening: RemoteFile? = null,
+    /** The download is in and the first sync is fetching what changed since the file was uploaded. */
+    val catchingUp: Boolean = false,
 )
 
 /**
@@ -190,6 +194,9 @@ class BudgetFilesHolder internal constructor(
     }
 
     fun requestRemote(file: RemoteFile) {
+        // One open at a time: a second tap while a budget downloads used to start a second download over the first,
+        // and a pick of the budget still opening jumped to home before its first sync had finished.
+        if (state.budgetFiles.opening != null) return
         // The budget already open is not downloaded over itself; picking it just goes back to it.
         if (file.fileId == state.settings.openBudgetId) {
             host.mutate { it.copy(route = ShellRoute.Home, settingsReturn = false, serverError = null) }
@@ -373,13 +380,41 @@ class BudgetFilesHolder internal constructor(
     private fun isPickedFrom(route: ShellRoute): Boolean = isServerList(route) || route == ShellRoute.Settings
 
     private fun beginOpen(file: RemoteFile) {
+        if (state.budgetFiles.opening != null) return
+        host.mutate {
+            it.copy(
+                syncing = true,
+                syncProgress = 0f,
+                serverError = null,
+                budgetFiles = it.budgetFiles.copy(opening = file, catchingUp = false),
+            )
+        }
         host.scope.launch {
-            host.mutate { it.copy(syncing = true, syncProgress = 0f, serverError = null) }
+            var shown = -1
             val result =
-                withContext(host.io) {
-                    host.sync.open(file, replace = true) { received, total ->
-                        host.mutate { it.copy(syncing = true, syncProgress = syncFraction(received, total)) }
+                try {
+                    withContext(host.io) {
+                        host.sync.open(
+                            file,
+                            replace = true,
+                            onProgress = { received, total ->
+                                // Whole percents only: one state change per network read flooded the screen.
+                                val fraction = syncFraction(received, total)
+                                val percent = (fraction * 100).toInt()
+                                if (percent != shown) {
+                                    shown = percent
+                                    host.mutate { it.copy(syncing = true, syncProgress = fraction) }
+                                }
+                            },
+                            onCatchingUp = {
+                                host.mutate {
+                                    it.copy(syncing = true, syncProgress = null, budgetFiles = it.budgetFiles.copy(catchingUp = true))
+                                }
+                            },
+                        )
                     }
+                } finally {
+                    host.mutate { it.copy(budgetFiles = it.budgetFiles.copy(opening = null, catchingUp = false)) }
                 }
             when (result) {
                 OpenResult.Opened -> {
