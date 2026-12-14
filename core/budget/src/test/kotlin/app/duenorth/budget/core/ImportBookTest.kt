@@ -282,6 +282,76 @@ class ImportBookTest {
         }
     }
 
+    // A pending charge merged into a cleared entry comes out cleared, yet the bank still posts it under a new id later.
+    @Test
+    fun pendingRowMergedIntoClearedEntryFindsItsPostedCopy() {
+        withBook { session, register, import ->
+            register.save(draft("entered", date = 20261005, payee = "Cafe", amount = -1_599))
+            val pending = ParsedImportRow(20261006, "CAFE 123", -1_599, financialId = "p-1", pending = true, raw = UNBOOKED)
+            val posted = ParsedImportRow(20261008, "CAFE 123", -1_599, financialId = "b-1", raw = BOOKED)
+            val added = import.confirm("checking", listOf(pending), review = false, bankSince = 20260801).addedIds.single()
+            assertEquals(WriteResult.Saved, MergeBook(session).merge(listOf("entered", added), force = false))
+
+            assertEquals(0, import.confirm("checking", listOf(posted), review = false, bankSince = 20260801).addedIds.size)
+            assertEquals(1, alive(session))
+            assertEquals(
+                "b-1",
+                session.query("SELECT financial_id FROM transactions WHERE id = ?", listOf(added)).single().str("financial_id"),
+            )
+            // Both copies in one fetch, as banks send them for a few days.
+            assertEquals(0, import.confirm("checking", listOf(pending, posted), review = false, bankSince = 20260801).addedIds.size)
+            assertEquals(1, alive(session))
+        }
+    }
+
+    // A pending charge cleared by hand is still the one its posted copy stands for.
+    @Test
+    fun handClearedPendingRowFindsItsPostedCopy() {
+        withBook { session, _, import ->
+            val pending = ParsedImportRow(20261006, "Streamer", -1_599, financialId = "p-1", pending = true, raw = UNBOOKED)
+            val posted = ParsedImportRow(20261008, "Streamer", -1_599, financialId = "b-1", raw = BOOKED)
+            val id = import.confirm("checking", listOf(pending), review = false, bankSince = 20260801).addedIds.single()
+            session.exec("UPDATE transactions SET cleared = 1 WHERE id = '$id'")
+
+            assertEquals(0, import.confirm("checking", listOf(pending, posted), review = false, bankSince = 20260801).addedIds.size)
+            assertEquals(1, alive(session))
+        }
+    }
+
+    // A merge is not a delete: Actual's "reimport deleted" switch brings deleted rows back, never merged-away ones.
+    @Test
+    fun mergedCopyStaysGoneWithReimportDeletedOn() {
+        withBook { session, _, import ->
+            session.exec("INSERT INTO preferences (id, value) VALUES ('sync-reimport-deleted-checking', 'true')")
+            val rows =
+                listOf(
+                    ParsedImportRow(20261001, "Cafe", -500, financialId = "fit-1"),
+                    ParsedImportRow(20261008, "Cafe", -500, financialId = "fit-2"),
+                )
+            val first = import.confirm("checking", rows, review = false)
+            assertEquals(WriteResult.Saved, MergeBook(session).merge(first.addedIds, force = false))
+            assertEquals(1, alive(session))
+
+            assertEquals(0, import.confirm("checking", rows, review = false).addedIds.size)
+            assertEquals(1, alive(session))
+        }
+    }
+
+    // Merging the bank's payee into another leaves the bank's own spelling to find a row whose bank id changed.
+    @Test
+    fun mergedPayeeStillFindsSameDayCopy() {
+        withBook { session, _, import ->
+            val bank = ParsedImportRow(20261007, "AMZN MKTP", -2_500, financialId = "a-1")
+            val id = import.confirm("checking", listOf(bank), review = false).addedIds.single()
+            val amzn = session.query("SELECT description FROM transactions WHERE id = ?", listOf(id)).single().str("description")!!
+            assertEquals(PayeeWriteResult.Saved, PayeeBook(session).mergeAll(listOf("p-cafe", amzn), "Amazon", rememberRule = false))
+
+            val again = bank.copy(financialId = "a-1-reissued")
+            assertEquals(0, import.confirm("checking", listOf(again), review = false).addedIds.size)
+            assertEquals(1, alive(session))
+        }
+    }
+
     @Test
     fun lockedOrHandClearedRowsAreNeverPending() {
         assertEquals(true, BankPending.isPending(UNBOOKED, cleared = false, reconciled = false))

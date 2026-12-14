@@ -9,6 +9,9 @@ enum class PreviewRowStatus { New, Duplicate }
 /** A copy that came back sits this close to the one it was merged into, as the assistant's duplicates do. */
 private const val RETURNED_DAYS = AssistantReader.DUPLICATE_DAYS
 
+/** A held row's payee is the bank's: its payee id, or the bank's spelling it kept. Takes the id and two spellings. */
+private const val SAME_PAYEE = "(description = ? OR lower(imported_description) IN (lower(?), lower(?)))"
+
 data class ImportPreviewRow(
     val index: Int,
     val date: Int,
@@ -315,7 +318,7 @@ class ImportBook(
     ): String? {
         if (row.pending) return null
         val near =
-            pendingRows(accountId).filter {
+            (pendingRows(accountId) + unsettledRows(accountId, row.amountMinor)).filter {
                 it.amount == row.amountMinor && MatchFinder.daysBetween(it.date, row.date) <= BankPending.POSTED_WITHIN_DAYS
             }
         val free = near.filter { it.id !in taken }
@@ -382,16 +385,16 @@ class ImportBook(
         heldByPosted: Set<String>,
     ): String? {
         if (!row.pending || heldByPosted.isEmpty()) return null
-        val payeeId = payeeIdForName(row.payee) ?: return null
+        val (payeeId, spellings) = payeeKeys(row) ?: return null
         return session
             .query(
                 """
                 SELECT id FROM transactions
                 WHERE acct = ? AND IFNULL(tombstone, 0) = 0 AND IFNULL(cleared, 0) = 1
-                    AND date = ? AND amount = ? AND description = ?
+                    AND date = ? AND amount = ? AND $SAME_PAYEE
                 ORDER BY id
                 """.trimIndent(),
-                listOf(accountId, row.date, row.amountMinor, payeeId),
+                listOf(accountId, row.date, row.amountMinor, payeeId) + spellings,
             ).mapNotNull { it.str("id") }
             .firstOrNull { it in heldByPosted }
     }
@@ -408,6 +411,36 @@ class ImportBook(
                 """.trimIndent(),
                 listOf(accountId),
             ).filter { BankPending.unbooked(it.str("raw_synced_data")) }
+            .map {
+                PendingRow(
+                    id = it.str("id").orEmpty(),
+                    date = it.long("date").toInt(),
+                    amount = it.long("amount"),
+                    payeeId = it.str("description"),
+                    importedPayee = it.str("imported_description"),
+                    raw = it.str("raw_synced_data"),
+                )
+            }
+
+    /**
+     * Bank rows of [amount] cleared or locked before the bank posted them, by hand or by a merge with a cleared row:
+     * still known only by their pending id, so the posted copy, under a new id, is found by them as by a pending row.
+     */
+    private fun unsettledRows(
+        accountId: String,
+        amount: Long,
+    ): List<PendingRow> =
+        session
+            .query(
+                """
+                SELECT t.id, t.date, t.amount, t.description, t.imported_description, t.raw_synced_data, t.financial_id
+                FROM transactions t
+                WHERE t.acct = ? AND t.amount = ? AND IFNULL(t.tombstone, 0) = 0
+                    AND IFNULL(t.isParent, 0) = 0 AND IFNULL(t.isChild, 0) = 0 AND t.transferred_id IS NULL
+                    AND (IFNULL(t.cleared, 0) = 1 OR IFNULL(t.reconciled, 0) = 1) AND t.raw_synced_data IS NOT NULL
+                """.trimIndent(),
+                listOf(accountId, amount),
+            ).filter { BankPending.unsettled(it.str("raw_synced_data"), it.str("financial_id")) }
             .map {
                 PendingRow(
                     id = it.str("id").orEmpty(),
@@ -539,10 +572,14 @@ class ImportBook(
         val held =
             session
                 .query(
-                    "SELECT cleared, reconciled, tombstone, raw_synced_data FROM transactions WHERE id = ?",
+                    "SELECT cleared, reconciled, tombstone, raw_synced_data, financial_id FROM transactions WHERE id = ?",
                     listOf(id),
                 ).firstOrNull() ?: return
-        if (held.bool("tombstone") || !BankPending.isPending(held.str("raw_synced_data"), held.bool("cleared"), held.bool("reconciled"))) {
+        if (held.bool("tombstone")) return
+        val raw = held.str("raw_synced_data")
+        if (!BankPending.isPending(raw, held.bool("cleared"), held.bool("reconciled"))) {
+            // Cleared or locked before the bank posted it: it only takes the posted id, so the next sync knows it.
+            if (BankPending.unsettled(raw, held.str("financial_id"))) rememberPosted(id, row)
             return
         }
         val values = mutableListOf<Pair<String, Any?>>("cleared" to 1)
@@ -625,7 +662,7 @@ class ImportBook(
             session
                 .query(
                     """
-                    SELECT id, IFNULL(tombstone, 0) AS gone FROM transactions
+                    SELECT id, IFNULL(tombstone, 0) AS gone, raw_synced_data FROM transactions
                     WHERE acct = ? AND financial_id = ?
                     ORDER BY IFNULL(tombstone, 0)
                     LIMIT 1
@@ -638,7 +675,7 @@ class ImportBook(
         // keeps the bank's id so the sync knows it. Undoing the delete brings back that same row, so nothing doubles.
         // Only an account that turned Actual's "reimport deleted" switch on gets deleted rows back, and then not a copy
         // merged away, which the row it was merged into stands in for.
-        if (!reimportsDeleted(accountId)) return id
+        if (!reimportsDeleted(accountId) || BankPending.merged(found.str("raw_synced_data"))) return id
         return id.takeIf { standsIn(accountId, row, financialId) }
     }
 
@@ -676,18 +713,29 @@ class ImportBook(
         row: ParsedImportRow,
         taken: Set<String>,
     ): String? {
-        val payeeId = payeeIdForName(row.payee) ?: return null
+        val (payeeId, spellings) = payeeKeys(row) ?: return null
         return session
             .query(
                 """
                 SELECT id FROM transactions
                 WHERE acct = ? AND IFNULL(tombstone, 0) = 0
-                    AND date = ? AND amount = ? AND description = ?
+                    AND date = ? AND amount = ? AND $SAME_PAYEE
                 ORDER BY id
                 """.trimIndent(),
-                listOf(accountId, row.date, row.amountMinor, payeeId),
+                listOf(accountId, row.date, row.amountMinor, payeeId) + spellings,
             ).mapNotNull { it.str("id") }
             .firstOrNull { it !in taken }
+    }
+
+    /**
+     * What names a row's payee for the same-day matches: the payee called the bank's name, and the bank's own spelling,
+     * which a held row keeps in `imported_description` after its payee is merged into another or renamed. Null when
+     * the row names no payee at all.
+     */
+    private fun payeeKeys(row: ParsedImportRow): Pair<String?, List<String>>? {
+        val spellings = listOfNotNull(row.payee, row.importedPayee).map { it.trim() }.filter { it.isNotEmpty() }
+        if (spellings.isEmpty()) return null
+        return payeeIdForName(row.payee) to listOf(spellings.first(), spellings.last())
     }
 
     private fun payeeIdForName(name: String): String? =
