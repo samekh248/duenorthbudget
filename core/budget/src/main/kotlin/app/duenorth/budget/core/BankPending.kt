@@ -50,6 +50,37 @@ object BankPending {
 
     private const val DROPPED_KEY = "dueNorthDropped"
 
+    /**
+     * The bank's copy of a row merged into another, marked so: a merge is not a delete, and Actual's "reimport
+     * deleted" switch must not bring the merged-away copy back. A row with no copy gets one holding just the mark.
+     */
+    fun markMerged(rawSyncedData: String?): String {
+        val row =
+            rawSyncedData
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+                ?: JsonObject(emptyMap())
+        return JsonObject(row + (MERGED_KEY to JsonPrimitive(true))).toString()
+    }
+
+    /** This row was merged into another; see [markMerged]. */
+    fun merged(rawSyncedData: String?): Boolean {
+        if (rawSyncedData.isNullOrBlank() || !rawSyncedData.contains(MERGED_KEY)) return false
+        val row = runCatching { json.parseToJsonElement(rawSyncedData) as? JsonObject }.getOrNull() ?: return false
+        return (row[MERGED_KEY] as? JsonPrimitive)?.booleanOrNull == true
+    }
+
+    private const val MERGED_KEY = "dueNorthMerged"
+
+    /**
+     * A bank row still known by its pending id though it is no longer pending: cleared or locked by hand, or by a
+     * merge with a cleared row, before the bank posted it. Its posted copy, under a new id, still stands for it.
+     */
+    fun unsettled(
+        rawSyncedData: String?,
+        financialId: String?,
+    ): Boolean = unbooked(rawSyncedData) && !financialId.isNullOrBlank() && bankId(rawSyncedData) == financialId
+
     /** The bank's own id for the row in its copy: what it sent while the row was pending, for a row cleared since. */
     fun bankId(rawSyncedData: String?): String? {
         if (rawSyncedData.isNullOrBlank()) return null

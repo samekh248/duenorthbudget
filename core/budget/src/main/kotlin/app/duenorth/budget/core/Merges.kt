@@ -151,7 +151,12 @@ class MergeBook(
             val category = if (keepParts.isNotEmpty()) null else keep.categoryId.orBlankNull() ?: drop.categoryId
             write(keep.id, "category" to category, *shared)
         }
-        write(drop.id, "tombstone" to 1)
+        // A bank copy merged away keeps its bank id and is marked, so no sync brings it back.
+        if (drop.importedId != null) {
+            write(drop.id, "tombstone" to 1, "raw_synced_data" to BankPending.markMerged(drop.raw))
+        } else {
+            write(drop.id, "tombstone" to 1)
+        }
         children(drop.id).forEach { write(it, "tombstone" to 1) }
         return keep.id
     }
@@ -189,7 +194,7 @@ class MergeBook(
                     t.amount AS amount, t.description AS description, t.notes AS notes, t.date AS date,
                     t.transferred_id AS transferred_id, t.cleared AS cleared, t.reconciled AS reconciled,
                     t.tombstone AS tombstone, t.schedule AS schedule, t.financial_id AS financial_id,
-                    t.imported_description AS imported_description, p.transfer_acct AS transfer_acct
+                    t.imported_description AS imported_description, t.raw_synced_data AS raw_synced_data, p.transfer_acct AS transfer_acct
                 FROM transactions t
                 LEFT JOIN payees p ON p.id = t.description
                 WHERE t.id = ?
@@ -216,6 +221,7 @@ class MergeBook(
                     schedule = row.str("schedule"),
                     importedId = row.str("financial_id").orBlankNull(),
                     importedPayee = row.str("imported_description").orBlankNull(),
+                    raw = row.str("raw_synced_data"),
                 )
             }
 
@@ -239,5 +245,6 @@ class MergeBook(
         val schedule: String?,
         val importedId: String?,
         val importedPayee: String?,
+        val raw: String?,
     )
 }
