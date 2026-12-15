@@ -315,7 +315,7 @@ class AssistantTest {
     }
 
     @Test
-    fun aBankBalanceThatIsNotTheRegistersIsAMismatch() {
+    fun aBankBalanceThatIsNotTheRegistersIsNoFinding() {
         db { session ->
             val now = TODAY.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
             session.exec(
@@ -326,43 +326,17 @@ class AssistantTest {
                 listOf(now.toString()),
             )
             bank(session, "pay", date = 20261020, account = "checking", amount = 4000, financialId = "f-pay")
-            val mismatch = read(session).findings.single()
-            assertEquals(FindingKind.BANK_BALANCE, mismatch.kind)
-            assertEquals(1000L, mismatch.difference)
-            assertEquals(FindingAction.Reconcile("checking"), mismatch.actions.first())
-            session.exec("UPDATE accounts SET balance_current = 4000 WHERE id = 'checking'")
             assertTrue(read(session).findings.isEmpty())
         }
     }
 
     @Test
-    fun aGapTheSizeOfTheBankMinimumIsNotAMismatch() {
+    fun theBankMinimumIsKeptOnTheAccount() {
         db { session ->
-            val now = TODAY.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-            session.exec(
-                """
-                UPDATE accounts SET account_sync_source = 'simpleFin', account_id = 'b-1', last_sync = ?, balance_current = 3500
-                WHERE id = 'checking'
-                """.trimIndent(),
-                listOf(now.toString()),
-            )
-            bank(session, "pay", date = 20261020, account = "checking", amount = 4000, financialId = "f-pay")
-            // The bank leaves its $5 out of the balance it reports.
-            assertEquals(500L, read(session).findings.single().let { -it.difference!! })
             val book = AccountsBook(session, TODAY)
             assertEquals(AccountWriteResult.Saved("checking"), book.setBankMinimum("checking", 500))
             assertEquals(500L, book.detail("checking")!!.bankMinimumMinor)
-            assertTrue(read(session).findings.isEmpty())
-            // The register never heard of the $5 the bank holds.
-            session.exec("UPDATE accounts SET balance_current = 4500 WHERE id = 'checking'")
-            assertTrue(read(session).findings.isEmpty())
-            // Any other gap is still a mismatch.
-            session.exec("UPDATE accounts SET balance_current = 4600 WHERE id = 'checking'")
-            assertEquals(FindingKind.BANK_BALANCE, read(session).findings.single().kind)
             assertEquals(AccountWriteResult.Rejected(AccountsCopy.NOT_NEGATIVE), book.setBankMinimum("checking", -1))
-            book.setBankMinimum("checking", 0)
-            session.exec("UPDATE accounts SET balance_current = 4500 WHERE id = 'checking'")
-            assertEquals(FindingKind.BANK_BALANCE, read(session).findings.single().kind)
         }
     }
 
@@ -490,6 +464,24 @@ class AssistantTest {
             assertEquals(-5000L, price.difference)
             assertEquals(ScheduleWriteResult.Posted, book.save(book.draft(scheduleId)!!.copy(amountMinor = -155000)))
             assertTrue(readAll(session).findings.none { it.kind == FindingKind.PRICE_CHANGE })
+        }
+    }
+
+    @Test
+    fun aScheduleIsNotMissedUntilThreeDaysPastItsDay() {
+        db { session ->
+            insert(session, "rent", 20260929, -150000, "checking", "p-gas", null, null, "f-rent", "RENT")
+            val book = SchedulesBook(session, { TODAY })
+            // Due Oct 29: two days gone on Oct 31, so the bank still has time to post it.
+            assertEquals(ScheduleWriteResult.Posted, book.createFromTransaction("rent", "monthly", "2026-10-29"))
+            assertTrue(readAll(session).findings.none { it.kind == FindingKind.MISSED_SCHEDULE })
+        }
+        db { session ->
+            insert(session, "rent", 20260928, -150000, "checking", "p-gas", null, null, "f-rent", "RENT")
+            val book = SchedulesBook(session, { TODAY })
+            // Due Oct 28: three days gone, so it is missed.
+            assertEquals(ScheduleWriteResult.Posted, book.createFromTransaction("rent", "monthly", "2026-10-28"))
+            assertTrue(readAll(session).findings.any { it.kind == FindingKind.MISSED_SCHEDULE })
         }
     }
 
