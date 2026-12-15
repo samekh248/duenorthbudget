@@ -126,8 +126,8 @@ class AssistantScreenshotTest {
         snap(
             "assistant_bills_dark",
             dark = true,
-            report = AssistantReport(sampleAssistantBudget().findings.takeLast(2)),
-            expanded = setOf(FindingKind.BILLS_AHEAD, FindingKind.BANK_BALANCE),
+            report = AssistantReport(sampleAssistantBudget().findings.takeLast(1)),
+            expanded = setOf(FindingKind.BILLS_AHEAD),
         )
 
     @Test
@@ -530,18 +530,6 @@ internal fun sampleAssistantBudget(): AssistantReport =
                         FindingFigure(AssistantCopy.dueIn(14), -155000),
                         FindingFigure(AssistantCopy.LOWEST, -42100),
                     ),
-            ),
-            Finding(
-                key = "balance:checking|118900|112900",
-                kind = FindingKind.BANK_BALANCE,
-                sure = FindingSure.HIGH,
-                headline = AssistantCopy.bankBalance("Checking"),
-                sides = emptyList(),
-                reasons = emptyList(),
-                actions = listOf(FindingAction.Reconcile("checking"), FindingAction.Dismiss(AssistantCopy.LATER)),
-                accountId = "checking",
-                difference = 6000,
-                figures = listOf(FindingFigure(AssistantCopy.AT_THE_BANK, 118900), FindingFigure(AssistantCopy.IN_REGISTER, 112900)),
             ),
         ),
     )

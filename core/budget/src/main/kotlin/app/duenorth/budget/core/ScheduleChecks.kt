@@ -31,6 +31,9 @@ internal object ScheduleChecks {
     /** A missed schedule older than this is left to the schedules page. */
     const val MISSED_DAYS = 60
 
+    /** A schedule's day has to be this many days gone before it counts as missed: banks post late. */
+    const val MISSED_GRACE_DAYS = 3
+
     fun read(
         session: SqlSession,
         today: LocalDate,
@@ -113,10 +116,10 @@ internal object ScheduleChecks {
         schedules: List<ScheduleSummary>,
         today: LocalDate,
     ): List<Finding> {
-        val todayInt = today.toInt()
+        val latest = today.minusDays(MISSED_GRACE_DAYS.toLong()).toInt()
         val oldest = today.minusDays(MISSED_DAYS.toLong()).toInt()
         return schedules
-            .filter { it.nextDate in oldest until todayInt && !it.paid }
+            .filter { it.nextDate in oldest..latest && !it.paid }
             .map { schedule ->
                 Finding(
                     key = AssistantBook.key(MISSED_KEY, schedule.id, "${schedule.nextDate}"),

@@ -100,8 +100,6 @@ object AssistantCopy {
     const val AVAILABLE = "available"
     const val GOAL = "goal"
     const val TO_BUDGET = "to budget"
-    const val AT_THE_BANK = "at the bank"
-    const val IN_REGISTER = "in your register"
     const val BALANCE_NOW = "balance now"
     const val LOWEST = "lowest"
 
@@ -134,8 +132,6 @@ object AssistantCopy {
     ): String = "$account could run short around $day. Bills in the next $days days add up to more than it has."
 
     fun dueIn(days: Int): String = "due in $days days"
-
-    fun bankBalance(account: String): String = "The bank's balance for $account doesn't match the register."
 
     const val SAME_AMOUNT = "same amount"
     const val SAME_ACCOUNT = "same account"
@@ -253,7 +249,6 @@ enum class FindingKind(
     PRICE_CHANGE(FindingGroup.SCHEDULES, "price changed", "bills that now cost something else"),
     RECURRING(FindingGroup.SCHEDULES, "no schedule yet", "payments that come every month"),
     RECONNECT_BANK(FindingGroup.ACCOUNTS, "reconnect banks", "banks that want a new sign-in at SimpleFIN"),
-    BANK_BALANCE(FindingGroup.ACCOUNTS, "balance mismatch", "the bank's balance and yours differ"),
     STALE_SYNC(FindingGroup.ACCOUNTS, "bank sync stale", "linked accounts that stopped syncing"),
     RECONCILE(FindingGroup.ACCOUNTS, "time to reconcile", "not checked against a statement lately"),
     OLD_UNCLEARED(FindingGroup.ACCOUNTS, "old uncleared", "not cleared after a month"),
