@@ -54,7 +54,9 @@ object MoneyParse {
         val absolute = if (minor == Long.MIN_VALUE) Long.MAX_VALUE else kotlin.math.abs(minor)
         val (groupSep, decimalSep) = MoneyFormat.separators(options.numberFormat)
         val scale = scale(decimals)
-        val whole = MoneyFormat.group(absolute / scale, groupSep.takeUnless { it.isBlank() }.orEmpty())
+        // Only a separator a keyboard types goes in the box: not a space, nor the apostrophe-dot format's "’".
+        val boxGroup = groupSep.takeIf { it == "," || it == "." }.orEmpty()
+        val whole = MoneyFormat.group(absolute / scale, boxGroup, options.numberFormat == FormatOptions.NUMBER_COMMA_DOT_IN)
         val fraction = absolute % scale
         if (decimals == 0 || (options.hideFraction && fraction == 0L)) return whole
         return whole + decimalSep + fraction.toString().padStart(decimals, '0')
@@ -88,9 +90,14 @@ object MoneyParse {
         when (numberFormat) {
             FormatOptions.NUMBER_DOT_COMMA ->
                 if (dotIsDecimal(text, decimals)) text else text.replace(".", "").replace(",", ".")
-            FormatOptions.NUMBER_SPACE_DOT -> text.filterNot { it == ' ' || it == '\u00A0' || it == '\u202F' }
+            // No "." groups here, so either "," or a "." from a keyboard without a comma key is the decimal point.
+            FormatOptions.NUMBER_SPACE_COMMA -> text.filterNot(::isSpace).replace(",", ".")
+            FormatOptions.NUMBER_APOSTROPHE_DOT -> text.filterNot { isSpace(it) || it == '\'' || it == '\u2019' }
+            FormatOptions.NUMBER_SPACE_DOT -> text.filterNot(::isSpace)
             else -> text.replace(",", "")
         }
+
+    private fun isSpace(char: Char): Boolean = char == ' ' || char == '\u00A0' || char == '\u202F'
 
     /**
      * In "1.234,56" a lone "." followed by fewer than three digits cannot be a group separator, so it is the

@@ -210,7 +210,9 @@ class RegisterBook(
                         t.isParent AS isParent,
                         t.reconciled AS reconciled,
                         t.cleared AS cleared,
-                        t.raw_synced_data AS raw_synced_data,
+                        -- The bank's copy only matters to a row that could be pending; posted rows skip the blob.
+                        CASE WHEN IFNULL(t.cleared, 0) = 0 AND IFNULL(t.reconciled, 0) = 0
+                            THEN t.raw_synced_data END AS raw_synced_data,
                         t.transferred_id AS transferred_id,
                         COALESCE(p.name, '') AS payee,
                         p.transfer_acct AS transfer_acct,
@@ -295,7 +297,9 @@ class RegisterBook(
                         t.isParent AS isParent,
                         COALESCE(par.reconciled, t.reconciled) AS reconciled,
                         COALESCE(par.cleared, t.cleared) AS cleared,
-                        COALESCE(par.raw_synced_data, t.raw_synced_data) AS raw_synced_data,
+                        CASE WHEN IFNULL(COALESCE(par.cleared, t.cleared), 0) = 0
+                                AND IFNULL(COALESCE(par.reconciled, t.reconciled), 0) = 0
+                            THEN COALESCE(par.raw_synced_data, t.raw_synced_data) END AS raw_synced_data,
                         t.transferred_id AS transferred_id,
                         COALESCE(p.name, pp.name, '') AS payee,
                         p.transfer_acct AS transfer_acct,

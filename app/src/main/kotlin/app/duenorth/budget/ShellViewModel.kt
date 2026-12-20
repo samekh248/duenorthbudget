@@ -30,11 +30,13 @@ import app.duenorth.budget.design.MonthWindow
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.YearMonth
@@ -407,6 +409,7 @@ class ShellViewModel(
         _state.update { it.copy(monthLoading = month) }
         viewModelScope.launch {
             var shown = false
+            val readGeneration = months.generation
             try {
                 val snapshot =
                     withContext(io) {
@@ -415,6 +418,11 @@ class ShellViewModel(
                         MonthSnapshot(month, shell, review)
                     } ?: return@launch
                 if (month != months.openMonth) return@launch
+                // An edit or sync landed while this read ran: read again rather than show figures from before it.
+                if (readGeneration != months.generation) {
+                    loadOpenMonth(month)
+                    return@launch
+                }
                 months.applyLoaded(snapshot, shellGate.gestureActive)
                 if (!shellGate.gestureActive && months.openMonth == month) {
                     shellGate.offer(snapshot.shell)
@@ -441,20 +449,28 @@ class ShellViewModel(
         if (_state.value.locked) return
         months.rebuildWindow(YearMonth.now())
         val windowMonths = months.window.months
-        viewModelScope.launch(io) {
-            for (month in windowMonths) {
-                if (_state.value.settings.openBudgetId != budgetId) return@launch
-                if (months.cached(month) != null) continue
-                // Warming is best effort: a month that fails here loads when it is opened.
-                val snapshot =
-                    runCatching {
-                        val shell = library.readShell(budgetId, month) ?: return@runCatching null
-                        MonthSnapshot(month, shell, library.readMonthReview(budgetId, month))
-                    }.getOrElse { return@launch } ?: continue
-                months.put(snapshot)
+        // Only the newest warm runs: one started before an edit would read, and cache, months from before it.
+        warming?.cancel()
+        warming =
+            viewModelScope.launch(io) {
+                val readGeneration = months.generation
+                for (month in windowMonths) {
+                    if (!isActive || _state.value.settings.openBudgetId != budgetId) return@launch
+                    if (readGeneration != months.generation) return@launch
+                    if (months.cached(month) != null) continue
+                    // Warming is best effort: a month that fails here loads when it is opened.
+                    val snapshot =
+                        runCatching {
+                            val shell = library.readShell(budgetId, month) ?: return@runCatching null
+                            MonthSnapshot(month, shell, library.readMonthReview(budgetId, month))
+                        }.getOrElse { return@launch } ?: continue
+                    // A drop while this month was read means its figures may be from before an edit: stop here.
+                    if (!months.put(snapshot, readGeneration)) return@launch
+                }
             }
-        }
     }
+
+    private var warming: Job? = null
 
     fun back(): Boolean {
         val current = _state.value
@@ -1053,12 +1069,13 @@ class ShellViewModel(
 
     private suspend fun repaintMonth(budgetId: String) {
         val month = editorMonth()
+        // Dropped before the read, so a warm already under way stops instead of caching months from before the write.
+        months.invalidate()
         val loaded =
             withContext(io) {
                 val shell = library.readShell(budgetId, month) ?: return@withContext null
                 MonthSnapshot(month, shell, library.readMonthReview(budgetId, month))
             }
-        months.invalidate()
         if (loaded != null) {
             shellGate.offer(loaded.shell)
             if (!shellGate.gestureActive) months.applyLoaded(loaded, gestureActive = false)

@@ -27,7 +27,16 @@ class OpenMonthStore(
     var review: MonthReviewPage? = null
         private set
 
+    // Warming fills this from a background thread while the main thread reads and clears it, so every touch locks.
     private val cache = LinkedHashMap<YearMonth, MonthSnapshot>()
+
+    /**
+     * Bumped each time the cache is dropped. A read started before a drop can finish after it; [put] with the
+     * generation the read began under keeps that stale month out, so a swipe never shows figures from before an edit.
+     */
+    @Volatile
+    var generation = 0
+        private set
     var window: MonthWindow = MonthWindow.around(YearMonth.now())
         private set
 
@@ -40,20 +49,31 @@ class OpenMonthStore(
         pendingMonth = null
         shell = null
         review = null
-        cache.clear()
+        drop()
         rebuildWindow(YearMonth.now())
     }
 
     /** Forgets every cached month but keeps what is on screen; the next select reloads. */
-    fun invalidate() {
-        cache.clear()
-    }
+    fun invalidate() = drop()
 
-    fun put(snapshot: MonthSnapshot) {
-        cache[snapshot.month] = snapshot
-    }
+    private fun drop() =
+        synchronized(cache) {
+            generation++
+            cache.clear()
+        }
 
-    fun cached(month: YearMonth): MonthSnapshot? = cache[month]
+    /** Caches [snapshot] unless the cache was dropped since [readGeneration], when its figures may be stale. */
+    fun put(
+        snapshot: MonthSnapshot,
+        readGeneration: Int = generation,
+    ): Boolean =
+        synchronized(cache) {
+            if (readGeneration != generation) return false
+            cache[snapshot.month] = snapshot
+            true
+        }
+
+    fun cached(month: YearMonth): MonthSnapshot? = synchronized(cache) { cache[month] }
 
     /** Returns true when shell and review were applied from cache. */
     fun select(
@@ -67,7 +87,7 @@ class OpenMonthStore(
             return false
         }
         pendingMonth = null
-        val hit = cache[month] ?: return false
+        val hit = cached(month) ?: return false
         shell = hit.shell
         review = hit.review
         return true
@@ -82,8 +102,9 @@ class OpenMonthStore(
     fun applyLoaded(
         snapshot: MonthSnapshot,
         gestureActive: Boolean,
+        readGeneration: Int = generation,
     ) {
-        put(snapshot)
+        put(snapshot, readGeneration)
         if (snapshot.month != openMonth) return
         if (gestureActive) {
             pendingMonth = snapshot.month

@@ -106,8 +106,20 @@ data class FormatOptions(
     companion object {
         const val NUMBER_COMMA_DOT = "comma-dot"
         const val NUMBER_DOT_COMMA = "dot-comma"
+        const val NUMBER_SPACE_COMMA = "space-comma"
+        const val NUMBER_APOSTROPHE_DOT = "apostrophe-dot"
+        const val NUMBER_COMMA_DOT_IN = "comma-dot-in"
+
+        /** Older Actual formats: still read, since a budget can hold them, but Actual no longer offers them. */
         const val NUMBER_SPACE_DOT = "space-dot"
         const val NUMBER_COMMA_DOT_NO_GROUP = "comma-dot-without-commas"
+
+        /** The formats Actual's settings offer, in its order. */
+        val ACTUAL_FORMATS =
+            listOf(NUMBER_COMMA_DOT, NUMBER_DOT_COMMA, NUMBER_SPACE_COMMA, NUMBER_APOSTROPHE_DOT, NUMBER_COMMA_DOT_IN)
+
+        /** Whether [numberFormat] writes its decimal point as a comma. */
+        fun commaDecimal(numberFormat: String): Boolean = numberFormat == NUMBER_DOT_COMMA || numberFormat == NUMBER_SPACE_COMMA
     }
 }
 
@@ -292,14 +304,18 @@ object MoneyFormat {
         val negative = minor < 0
         val absolute = if (minor == Long.MIN_VALUE) Long.MAX_VALUE else kotlin.math.abs(minor)
         val (groupSep, decimalSep) = separators(options.numberFormat)
+        val indian = options.numberFormat == FormatOptions.NUMBER_COMMA_DOT_IN
         var scale = 1L
         repeat(currency.decimals) { scale *= 10 }
         val digits =
             when {
                 // Yen and won are kept in hundredths too, and shown rounded to whole units, as Actual shows them.
-                currency.shownDecimals == 0 -> group(absolute / scale + if (absolute % scale * 2 >= scale) 1 else 0, groupSep)
-                options.hideFraction -> group(absolute / scale, groupSep)
-                else -> group(absolute / scale, groupSep) + decimalSep + (absolute % scale).toString().padStart(currency.decimals, '0')
+                // Rounded half away from zero, as Actual's Intl formatter rounds when it shows no fraction.
+                currency.shownDecimals == 0 || options.hideFraction ->
+                    group(absolute / scale + if (absolute % scale * 2 >= scale) 1 else 0, groupSep, indian)
+                else ->
+                    group(absolute / scale, groupSep, indian) + decimalSep +
+                        (absolute % scale).toString().padStart(currency.decimals, '0')
             }
         val body = currency.symbol + digits
         return if (negative) "-$body" else body
@@ -334,20 +350,27 @@ object MoneyFormat {
     internal fun separators(numberFormat: String): Pair<String, String> =
         when (numberFormat) {
             FormatOptions.NUMBER_DOT_COMMA -> "." to ","
+            // The narrow no-break space Actual's fr-FR formatter writes.
+            FormatOptions.NUMBER_SPACE_COMMA -> "\u202F" to ","
+            FormatOptions.NUMBER_APOSTROPHE_DOT -> "\u2019" to "."
             FormatOptions.NUMBER_SPACE_DOT -> " " to "."
             FormatOptions.NUMBER_COMMA_DOT_NO_GROUP -> "" to "."
             else -> "," to "."
         }
 
+    /** [value]'s digits in groups of three; with [indian], the first group of three and then groups of two (1,00,000). */
     internal fun group(
         value: Long,
         separator: String,
+        indian: Boolean = false,
     ): String {
         val raw = value.toString()
         if (separator.isEmpty()) return raw
         val out = StringBuilder()
         raw.forEachIndexed { index, char ->
-            if (index > 0 && (raw.length - index) % 3 == 0) out.append(separator)
+            val left = raw.length - index
+            val boundary = if (indian) left == 3 || (left > 3 && (left - 3) % 2 == 0) else left % 3 == 0
+            if (index > 0 && boundary) out.append(separator)
             out.append(char)
         }
         return out.toString()

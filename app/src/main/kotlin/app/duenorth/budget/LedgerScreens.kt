@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -55,7 +56,11 @@ fun LedgerScreen(
     // The page arrives already narrowed to its category, split parts as rows of their own, so only the other
     // filters are matched here.
     val rest = filter.copy(categoryIds = emptySet())
-    val rows = page.rows.filter { rest.matches(it.row, today, page.currency.decimals, it.accountId) }
+    // Every transaction in the budget can be here, so the match runs only when the rows or filter change.
+    val rows =
+        remember(page.rows, rest, today, page.currency.decimals) {
+            page.rows.filter { rest.matches(it.row, today, page.currency.decimals, it.accountId) }
+        }
     val named =
         categories.let { all ->
             if (page.categoryId == null || all.any { it.id == page.categoryId }) {
@@ -65,11 +70,13 @@ fun LedgerScreen(
             }
         }
     val accounts =
-        page.rows
-            .map { it.accountId to it.accountName }
-            .distinct()
-            .sortedBy { it.second.lowercase() }
-            .map { (id, name) -> AccountChoice(id, name, offBudget = false, type = "", closed = false) }
+        remember(page.rows) {
+            page.rows
+                .map { it.accountId to it.accountName }
+                .distinct()
+                .sortedBy { it.second.lowercase() }
+                .map { (id, name) -> AccountChoice(id, name, offBudget = false, type = "", closed = false) }
+        }
     Column(
         modifier
             .fillMaxSize()
