@@ -305,12 +305,8 @@ internal fun FormatItem(
     ListPicker(DateFormats.choices, prefs.dateFormat, "settings-date", { it }, onDateFormat)
     SettingsHeading("number format")
     ListPicker(
-        listOf(
-            FormatOptions.NUMBER_COMMA_DOT,
-            FormatOptions.NUMBER_DOT_COMMA,
-            FormatOptions.NUMBER_SPACE_DOT,
-            FormatOptions.NUMBER_COMMA_DOT_NO_GROUP,
-        ),
+        // Actual's formats, plus an older one this budget still holds so the choice shows.
+        FormatOptions.ACTUAL_FORMATS + listOfNotNull(prefs.numberFormat.takeIf { it !in FormatOptions.ACTUAL_FORMATS }),
         prefs.numberFormat,
         "settings-number",
         ::numberSample,
@@ -489,6 +485,9 @@ private fun ChoiceRow(
 private fun numberSample(format: String): String =
     when (format) {
         FormatOptions.NUMBER_DOT_COMMA -> "1.000,33"
+        FormatOptions.NUMBER_SPACE_COMMA -> "1\u202F000,33"
+        FormatOptions.NUMBER_APOSTROPHE_DOT -> "1\u2019000.33"
+        FormatOptions.NUMBER_COMMA_DOT_IN -> "1,00,000.33"
         FormatOptions.NUMBER_SPACE_DOT -> "1\u00A0000.33"
         FormatOptions.NUMBER_COMMA_DOT_NO_GROUP -> "1000.33"
         else -> "1,000.33"

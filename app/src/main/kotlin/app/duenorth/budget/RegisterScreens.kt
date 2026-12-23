@@ -116,10 +116,16 @@ fun RegisterScreen(
     onClearFilter: () -> Unit = {},
     today: LocalDate = LocalDate.now(),
 ) {
-    val filtered = filter.filter(page.rows, today, page.currency.decimals)
-    val rows = if (search == null) filtered else RegisterSearch.filter(filtered, search, page.currency.decimals)
+    // Worked out again only when the rows, filter or search change: a select tap or a menu recomposes this screen,
+    // and filtering and searching a long account on every one of those cost frames.
+    val filtered = remember(page.rows, filter, today, page.currency.decimals) { filter.filter(page.rows, today, page.currency.decimals) }
+    val rows =
+        remember(filtered, search, page.currency.decimals) {
+            if (search == null) filtered else RegisterSearch.filter(filtered, search, page.currency.decimals)
+        }
     // Every row the account holds, not just the ones a search keeps, so closing a search brings nothing "new".
-    val arrivals = rememberArrivals(page.rows.map { it.id }, key = page.account.id)
+    val ids = remember(page.rows) { page.rows.map { it.id } }
+    val arrivals = rememberArrivals(ids, key = page.account.id)
     val owed = page.account.type == "credit" && page.balanceMinor < 0
     Column(
         modifier

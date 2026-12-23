@@ -31,6 +31,23 @@ class OpenMonthTest {
     }
 
     @Test
+    fun aMonthReadBeforeAnEditIsNotCachedAfterIt() {
+        val store = OpenMonthStore(october)
+        store.rebuildWindow(october)
+        // A warm starts reading September...
+        val readGeneration = store.generation
+        // ...an edit lands and drops every cached month...
+        store.invalidate()
+        // ...and September's old figures come back from the read: they must not be what a swipe shows.
+        assertFalse(store.put(snapshot(september, 90_000L), readGeneration))
+        assertNull(store.cached(september))
+        assertFalse(store.select(september, gestureActive = false))
+        // A read started after the edit caches as before.
+        assertTrue(store.put(snapshot(september, 95_000L), store.generation))
+        assertEquals(95_000L, store.cached(september)?.shell?.headerMinor)
+    }
+
+    @Test
     fun gestureSetsPendingAndKeepsPaintedRows() {
         val store = OpenMonthStore(october)
         store.rebuildWindow(october)

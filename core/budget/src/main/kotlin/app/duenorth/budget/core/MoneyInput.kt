@@ -49,8 +49,8 @@ object MoneyInput {
     private fun separators(numberFormat: String): String =
         when (numberFormat) {
             // A keyboard without a comma key types "." for the decimal point, which MoneyParse reads.
-            FormatOptions.NUMBER_DOT_COMMA -> ".,"
-            FormatOptions.NUMBER_SPACE_DOT, FormatOptions.NUMBER_COMMA_DOT_NO_GROUP -> "."
+            FormatOptions.NUMBER_DOT_COMMA, FormatOptions.NUMBER_SPACE_COMMA -> ".,"
+            FormatOptions.NUMBER_SPACE_DOT, FormatOptions.NUMBER_COMMA_DOT_NO_GROUP, FormatOptions.NUMBER_APOSTROPHE_DOT -> "."
             else -> ",."
         }
 
@@ -63,11 +63,17 @@ object MoneyInput {
         decimals: Int,
     ): Boolean {
         // In dot-comma a "." may be a group separator ("1.234"), so only the comma is the decimal point here.
-        val point = if (numberFormat == FormatOptions.NUMBER_DOT_COMMA) ',' else '.'
-        val points = text.count { it == point }
-        if (points == 0) return true
-        if (points > 1 || decimals == 0) return false
-        val fraction = text.substringAfter(point)
+        // Space-comma has no "." groups, so a "." there is a decimal point typed on a keyboard without a comma.
+        val points =
+            when (numberFormat) {
+                FormatOptions.NUMBER_DOT_COMMA -> ","
+                FormatOptions.NUMBER_SPACE_COMMA -> ",."
+                else -> "."
+            }
+        val count = text.count { it in points }
+        if (count == 0) return true
+        if (count > 1 || decimals == 0) return false
+        val fraction = text.substring(text.indexOfFirst { it in points } + 1)
         // Group separators belong to the whole part, never after the decimal point.
         return fraction.all { it in '0'..'9' } && fraction.length <= decimals
     }
