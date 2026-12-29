@@ -17,6 +17,7 @@ import app.duenorth.budget.core.MatchCopy
 import app.duenorth.budget.core.MatchPair
 import app.duenorth.budget.core.MatchSide
 import app.duenorth.budget.core.RegisterEntry
+import app.duenorth.budget.design.components.AppGlyph
 import app.duenorth.budget.design.components.MetroButton
 import app.duenorth.budget.design.components.MetroButtonGrid
 import app.duenorth.budget.design.components.MetroText
@@ -111,7 +112,7 @@ internal fun MatchButtons(
     onNotAMatch: () -> Unit,
 ) {
     MetroButtonGrid(Modifier.padding(top = 12.dp)) {
-        AccentButton(MatchCopy.MATCH, Modifier.testTag("match-${pair.key}"), onMatch)
-        MetroButton(MatchCopy.NOT_A_MATCH, Modifier.testTag("not-a-match-${pair.key}"), onNotAMatch)
+        AccentButton(MatchCopy.MATCH, Modifier.testTag("match-${pair.key}"), AppGlyph.Merge, onMatch)
+        MetroButton(MatchCopy.NOT_A_MATCH, Modifier.testTag("not-a-match-${pair.key}"), AppGlyph.Cancel, onNotAMatch)
     }
 }

@@ -90,6 +90,7 @@ import app.duenorth.budget.core.TransferGuess
 import app.duenorth.budget.design.MetroMotion
 import app.duenorth.budget.design.components.AppGlyph
 import app.duenorth.budget.design.components.AppGlyphIcon
+import app.duenorth.budget.design.components.ButtonLabel
 import app.duenorth.budget.design.components.LayerCheckBox
 import app.duenorth.budget.design.components.MetroButton
 import app.duenorth.budget.design.components.MetroButtonGrid
@@ -647,19 +648,34 @@ private fun FeaturedPanel(
                         }
                     }
                 }
-                MetroButtonGrid(Modifier.padding(top = 12.dp)) {
+                // All on one row: the lead when there is one, categorize, and match transfer when there is one to match.
+                val leads = transfer != null || split != null || row.suggestionId != null
+                val columns = if (leads && row.transferOptions.isNotEmpty()) 3 else 2
+                MetroButtonGrid(Modifier.padding(top = 12.dp), columns) {
                     // A guessed transfer leads; the category suggestion stays in the row's menu.
                     if (transfer != null) {
-                        AccentButton(TransferCopy.MAKE_TRANSFER, Modifier.testTag("inbox-featured-transfer")) { onTransfer(row.id) }
+                        AccentButton(
+                            TransferCopy.MAKE_TRANSFER,
+                            Modifier.testTag("inbox-featured-transfer"),
+                            AppGlyph.Transfer,
+                        ) { onTransfer(row.id) }
                     } else if (split != null) {
-                        AccentButton(SavedSplitCopy.SPLIT, Modifier.testTag("inbox-featured-split")) { onSplit(row.id) }
+                        AccentButton(SavedSplitCopy.SPLIT, Modifier.testTag("inbox-featured-split"), AppGlyph.Breakdown) { onSplit(row.id) }
                     } else if (row.suggestionId != null) {
                         AcceptButton { onAccept(row.id) }
                     }
-                    MetroButton(InboxCopy.CATEGORIZE, Modifier.testTag("inbox-featured-categorize")) { onCategorize(row.id) }
+                    MetroButton(
+                        InboxCopy.CATEGORIZE,
+                        Modifier.testTag("inbox-featured-categorize"),
+                        AppGlyph.Categories,
+                    ) { onCategorize(row.id) }
                     // The menu names each transfer it could be, so the pick is never blind.
                     if (row.transferOptions.isNotEmpty()) {
-                        MetroButton(MatchCopy.MATCH_TRANSFER, Modifier.testTag("inbox-featured-match-transfer")) { onMenu(row, bounds) }
+                        MetroButton(
+                            MatchCopy.MATCH_TRANSFER,
+                            Modifier.testTag("inbox-featured-match-transfer"),
+                            AppGlyph.Merge,
+                        ) { onMenu(row, bounds) }
                     }
                 }
             }
@@ -756,13 +772,16 @@ private fun SplitGuessLines(
 
 /** The featured accept: the one filled button on the page, in the accent colour. */
 @Composable
-private fun AcceptButton(onClick: () -> Unit) = AccentButton(InboxCopy.ACCEPT, Modifier.testTag("inbox-featured-accept"), onClick)
+private fun AcceptButton(onClick: () -> Unit) =
+    AccentButton(InboxCopy.ACCEPT, Modifier.testTag("inbox-featured-accept"), AppGlyph.Save, onClick)
 
 /** A filled button in the accent colour, for the one action a panel leads with. */
 @Composable
 internal fun AccentButton(
     label: String,
     modifier: Modifier = Modifier,
+    /** Makes it an icon button, the glyph over the label; see [MetroButton]. */
+    glyph: AppGlyph? = null,
     onClick: () -> Unit,
 ) {
     // Windows 10 Mobile's accent button is the flat block alone, as short as its other buttons.
@@ -779,10 +798,11 @@ internal fun AccentButton(
             .padding(horizontal = 9.5.dp, vertical = 3.5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        MetroText(
+        ButtonLabel(
             label,
+            glyph,
             if (mobile10) Metro.typography.body else Metro.typography.body.copy(fontWeight = MetroWeights.Semibold),
-            color = Metro.accent.onFill,
+            Metro.accent.onFill,
         )
     }
 }

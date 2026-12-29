@@ -465,7 +465,7 @@ private fun LookalikePanel(
             AccentButton(
                 if (ready && chosen.size < group.names.size) PayeeScreenCopy.mergeCount(chosen.size) else PayeeScreenCopy.MERGE,
                 Modifier.alpha(if (ready) 1f else DISABLED_ALPHA).testTag("payee-lookalike-merge-${group.id}"),
-                onMerge,
+                onClick = onMerge,
             )
             MetroButton(PayeeScreenCopy.NOT_THE_SAME, Modifier.testTag("payee-lookalike-dismiss-${group.id}"), onClick = onNotTheSame)
         }
