@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,9 +27,10 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.duenorth.budget.design.theme.Metro
@@ -48,7 +48,7 @@ import app.duenorth.budget.design.theme.Relief
 fun MetroButton(
     label: String,
     modifier: Modifier = Modifier,
-    /** An icon button: the glyph over the label as a small caption, as on the app bar. */
+    /** An icon button: the glyph alone, the label only spoken by screen readers. */
     glyph: AppGlyph? = null,
     onClick: () -> Unit,
 ) {
@@ -168,7 +168,7 @@ private fun MetroActionButton(
     }
 }
 
-/** What a button says: its [label] in [style], or its [glyph] over the label as a caption. */
+/** What a button says: its [label] in [style], or its [glyph] alone, with the label left for screen readers. */
 @Composable
 fun ButtonLabel(
     label: String,
@@ -180,16 +180,7 @@ fun ButtonLabel(
         MetroText(label, style, color = ink)
         return
     }
-    Column(Modifier.padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        AppGlyphIcon(glyph, ink)
-        MetroText(
-            label,
-            Metro.typography.caption.copy(textAlign = TextAlign.Center),
-            Modifier.padding(top = 2.dp),
-            color = ink,
-            maxLines = 2,
-        )
-    }
+    AppGlyphIcon(glyph, ink, Modifier.semantics { contentDescription = label })
 }
 
 /** The Windows 10 Mobile button: a flat grey block with no outline, darker under the finger, its label in regular. */

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -63,6 +65,14 @@ class InboxTransferContentTest {
         assertEquals("transfer to ally savings 4821", items.first().first)
         items.first().second()
         assertEquals(listOf("xfer"), made)
+    }
+
+    @Test
+    fun theIconButtonsStillSayWhatTheyDo() {
+        show(rows = matchableInbox)
+        compose.onNodeWithTag("inbox-featured-accept").assertContentDescriptionEquals("accept").assertHasClickAction()
+        compose.onNodeWithTag("inbox-featured-categorize").assertContentDescriptionEquals("categorize")
+        compose.onNodeWithTag("inbox-featured-match-transfer").assertContentDescriptionEquals("match transfer")
     }
 
     @Test

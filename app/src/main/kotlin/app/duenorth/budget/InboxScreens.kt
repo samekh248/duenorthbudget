@@ -780,7 +780,7 @@ private fun AcceptButton(onClick: () -> Unit) =
 internal fun AccentButton(
     label: String,
     modifier: Modifier = Modifier,
-    /** Makes it an icon button, the glyph over the label; see [MetroButton]. */
+    /** Makes it an icon button, the glyph alone; see [MetroButton]. */
     glyph: AppGlyph? = null,
     onClick: () -> Unit,
 ) {
