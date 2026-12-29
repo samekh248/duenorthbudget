@@ -528,6 +528,8 @@ data class InboxRow(
     val transfer: TransferGuess? = null,
     /** The saved split this looks like, offered ahead of the category; null when none fits. */
     val split: SavedSplitGuess? = null,
+    /** Transfers already in this account that the row could be the bank's copy of, best first. */
+    val transferOptions: List<TransferOption> = emptyList(),
 )
 
 data class MonthShell(

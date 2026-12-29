@@ -69,6 +69,19 @@ class InboxHolder internal constructor(
         }
     }
 
+    /** Matches the row with a transfer already in its account, so only the transfer stays. */
+    fun matchTransfer(
+        transactionId: String,
+        transferId: String,
+    ) {
+        val row = shown()?.firstOrNull { it.id == transactionId } ?: return
+        host.launchWrite { id ->
+            val result = withContext(host.io) { host.library.matchTransfer(id, transactionId, transferId) }
+            host.toastFor(result, ToastCopy.MATCHED, ToastCopy.MATCH_FAILED)
+            host.publish(result, row.accountId, stayOnRegister = false)
+        }
+    }
+
     /**
      * Splits the row the way the saved split it looks like does, and teaches that split the row's payee. The row plays
      * its confirmation in place, as filing it does.

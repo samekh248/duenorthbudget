@@ -18,7 +18,15 @@ object MatchCopy {
     const val SAME_DAY = "same day"
     const val SAME_ACCOUNT = "same account"
     const val NO_CATEGORY = "no category"
+    const val YOUR_TRANSFER = "your transfer"
+    const val MATCH_TRANSFER = "match transfer"
     const val GONE = "One of these transactions is gone. Pull to refresh."
+
+    /** An inbox row's menu line: "match transfer to Savings, dec 27". */
+    fun matchTransfer(
+        label: String,
+        date: Int,
+    ): String = "$MATCH $label, ${RegisterEntry.registerDateLabel(date)}"
 
     fun apart(days: Int): String =
         when (days) {
@@ -39,11 +47,21 @@ data class MatchSide(
     val categoryId: String?,
     val categoryName: String,
     val note: String,
+    /** One side of a transfer already; [payee] then says "transfer to Savings". */
+    val transfer: Boolean = false,
+)
+
+/** A transfer an inbox row can be matched with by hand: the same account and amount, some days off. */
+data class TransferOption(
+    val transferId: String,
+    /** "transfer to Savings". */
+    val label: String,
+    val date: Int,
 )
 
 /**
  * A transaction the bank sent and one entered by hand that look like the same purchase: the same
- * account and amount, dated at most [MatchFinder.WINDOW_DAYS] apart.
+ * account and amount, dated at most [MatchFinder.WINDOW_DAYS] apart. [entered] can be one side of a transfer.
  */
 data class MatchPair(
     val bank: MatchSide,
@@ -58,12 +76,19 @@ data class MatchPair(
 
 /**
  * Finds possible matches. A bank transaction is one that came in from bank sync or a file import
- * (it carries an imported id or imported payee); an entered one carries neither. Each transaction
+ * (it carries an imported id or imported payee); an entered one carries neither. A transfer counts as entered until
+ * the bank's posted copy stands for it, since its other side may have made it. Each transaction
  * sits in at most one pair, and a pair someone called not a match is never offered again.
  */
 object MatchFinder {
     /** The same window Actual's bank sync uses to match an imported transaction to an existing one. */
     const val WINDOW_DAYS = 7
+
+    /** How far apart a row and a transfer can be when the person matches them by hand. */
+    const val BY_HAND_DAYS = 30
+
+    /** The most transfers one row's menu offers. */
+    private const val BY_HAND_MOST = 3
 
     /** A synced preference holding the pairs called not a match, so other phones skip them too. */
     const val NOT_A_MATCH_PREF = "duenorth.notMatched"
@@ -92,20 +117,28 @@ object MatchFinder {
     ): List<MatchPair> {
         val dismissed = dismissed(session)
         val rows =
-            session.query(
-                """
-                SELECT b.id AS b_id, e.id AS e_id
-                FROM transactions b
-                JOIN transactions e
-                    ON e.acct = b.acct AND e.amount = b.amount AND e.id <> b.id
-                WHERE ${candidate("b")} AND ${candidate("e")}
-                    AND (b.financial_id IS NOT NULL OR b.imported_description IS NOT NULL)
-                    AND e.financial_id IS NULL AND e.imported_description IS NULL
-                    ${if (accountId != null) "AND b.acct = ?" else ""}
-                ORDER BY b.date DESC, b.sort_order DESC, b.id DESC
-                """.trimIndent(),
-                listOfNotNull(accountId),
-            )
+            session
+                .query(
+                    """
+                    SELECT b.id AS b_id, e.id AS e_id, e.transferred_id AS e_transfer, e.financial_id AS e_financial,
+                        CASE WHEN e.transferred_id IS NOT NULL THEN e.raw_synced_data END AS e_raw
+                    FROM transactions b
+                    JOIN transactions e
+                        ON e.acct = b.acct AND e.amount = b.amount AND e.id <> b.id
+                    WHERE ${candidate("b")}
+                        AND (b.financial_id IS NOT NULL OR b.imported_description IS NOT NULL)
+                        AND (
+                            (${candidate("e")} AND e.financial_id IS NULL AND e.imported_description IS NULL)
+                            OR ${transferSide("e")}
+                        )
+                        ${if (accountId != null) "AND b.acct = ?" else ""}
+                    ORDER BY b.date DESC, b.sort_order DESC, b.id DESC
+                    """.trimIndent(),
+                    listOfNotNull(accountId),
+                ).filter {
+                    it.str("e_transfer") == null || it.str("e_financial").isNullOrBlank() ||
+                        BankPending.unsettled(it.str("e_raw"), it.str("e_financial"))
+                }
         if (rows.isEmpty()) return emptyList()
         val sides = sides(session, rows.flatMap { listOf(it.str("b_id").orEmpty(), it.str("e_id").orEmpty()) }.toSet())
         val candidates =
@@ -146,6 +179,57 @@ object MatchFinder {
             AND $t.transferred_id IS NULL AND IFNULL($t.reconciled, 0) = 0
         """.trimIndent()
 
+    /** One side of a transfer that can be matched: alive, not a split or a part of one, not locked. */
+    internal fun transferSide(t: String) =
+        """
+        (IFNULL($t.tombstone, 0) = 0 AND IFNULL($t.isParent, 0) = 0 AND IFNULL($t.isChild, 0) = 0
+            AND $t.transferred_id IS NOT NULL AND IFNULL($t.reconciled, 0) = 0)
+        """.trimIndent()
+
+    /**
+     * The transfers each of [rows] can be matched with by hand, by row id: the same account and amount within
+     * [BY_HAND_DAYS], ones no bank row stands for first, then the closest dates.
+     */
+    fun transferOptions(
+        session: SqlSession,
+        rows: List<InboxRow>,
+    ): Map<String, List<TransferOption>> {
+        val earliest = rows.mapNotNull { toDate(it.date) }.minOrNull() ?: return emptyMap()
+        val from = earliest.minusDays(BY_HAND_DAYS.toLong())
+        val transfers =
+            session
+                .query(
+                    """
+                    SELECT t.id AS id, t.acct AS acct, t.amount AS amount, t.date AS date, t.financial_id AS financial_id,
+                        a.name AS other
+                    FROM transactions t
+                    JOIN payees p ON p.id = t.description
+                    JOIN accounts a ON a.id = p.transfer_acct
+                    WHERE ${transferSide("t")} AND t.date >= ?
+                    """.trimIndent(),
+                    listOf(from.year * 10_000 + from.monthValue * 100 + from.dayOfMonth),
+                ).groupBy { it.str("acct") to it.long("amount") }
+        return rows
+            .associate { row ->
+                row.id to
+                    transfers[row.accountId to row.amountMinor]
+                        .orEmpty()
+                        .filter { it.str("id") != row.id && daysBetween(it.long("date").toInt(), row.date) <= BY_HAND_DAYS }
+                        .sortedWith(
+                            compareBy<SqlRow> { !it.str("financial_id").isNullOrBlank() }
+                                .thenBy { daysBetween(it.long("date").toInt(), row.date) }
+                                .thenBy { it.str("id") },
+                        ).take(BY_HAND_MOST)
+                        .map {
+                            TransferOption(
+                                it.str("id").orEmpty(),
+                                TransferCopy.guess(row.amountMinor, it.str("other").orEmpty()),
+                                it.long("date").toInt(),
+                            )
+                        }
+            }.filterValues { it.isNotEmpty() }
+    }
+
     internal fun sides(
         session: SqlSession,
         ids: Set<String>,
@@ -156,10 +240,12 @@ object MatchFinder {
                 """
                 SELECT t.id AS id, t.date AS date, t.amount AS amount, t.acct AS acct, COALESCE(a.name, '') AS account_name,
                     t.category AS category, COALESCE(c.name, '') AS category_name, COALESCE(t.notes, '') AS notes,
-                    COALESCE(p.name, '') AS payee, t.imported_description AS imported
+                    COALESCE(p.name, '') AS payee, t.imported_description AS imported,
+                    CASE WHEN t.transferred_id IS NOT NULL THEN other.name END AS transfer_account
                 FROM transactions t
                 JOIN accounts a ON a.id = t.acct AND IFNULL(a.tombstone, 0) = 0
                 LEFT JOIN payees p ON p.id = t.description AND IFNULL(p.tombstone, 0) = 0
+                LEFT JOIN accounts other ON other.id = p.transfer_acct
                 LEFT JOIN categories c ON c.id = t.category AND IFNULL(c.tombstone, 0) = 0
                 WHERE t.id IN (${ids.joinToString(",") { "?" }})
                 """.trimIndent(),
@@ -167,15 +253,17 @@ object MatchFinder {
             ).associate { row ->
                 val id = row.str("id").orEmpty()
                 val categoryName = row.str("category_name").orEmpty()
+                val transferAccount = row.str("transfer_account")
                 id to
                     MatchSide(
                         id = id,
                         payee =
-                            row
-                                .str("payee")
-                                .orEmpty()
-                                .ifBlank { row.str("imported").orEmpty() }
-                                .ifBlank { ShellCopy.NO_PAYEE },
+                            transferAccount?.let { TransferCopy.guess(row.long("amount"), it) }
+                                ?: row
+                                    .str("payee")
+                                    .orEmpty()
+                                    .ifBlank { row.str("imported").orEmpty() }
+                                    .ifBlank { ShellCopy.NO_PAYEE },
                         date = row.long("date").toInt(),
                         amountMinor = row.long("amount"),
                         accountId = row.str("acct").orEmpty(),
@@ -183,6 +271,7 @@ object MatchFinder {
                         categoryId = row.str("category")?.takeIf { categoryName.isNotBlank() },
                         categoryName = categoryName,
                         note = row.str("notes").orEmpty().trim(),
+                        transfer = transferAccount != null,
                     )
             }
     }
@@ -212,9 +301,57 @@ class MatchBook(
                         box[0] = WriteResult.Rejected(MatchCopy.GONE)
                         return@transaction
                     }
-            settle(pair.bank, pair.entered)
+            if (pair.entered.transfer) settleTransfer(pair.bank, pair.entered) else settle(pair.bank, pair.entered)
         }
         return box[0]
+    }
+
+    /** Matches a row with a transfer the person picked, however the two are dated: one transaction stays, the transfer. */
+    fun matchTransfer(
+        rowId: String,
+        transferId: String,
+    ): WriteResult {
+        val box = arrayOf<WriteResult>(WriteResult.Saved)
+        session.transaction {
+            val live =
+                session
+                    .query(
+                        """
+                        SELECT b.id AS id FROM transactions b JOIN transactions e ON e.acct = b.acct AND e.amount = b.amount
+                        WHERE b.id = ? AND e.id = ? AND ${MatchFinder.candidate("b")} AND ${MatchFinder.transferSide("e")}
+                        """.trimIndent(),
+                        listOf(rowId, transferId),
+                    ).isNotEmpty()
+            val sides = if (live) MatchFinder.sides(session, setOf(rowId, transferId)) else emptyMap()
+            val row = sides[rowId]
+            val transfer = sides[transferId]
+            if (row == null || transfer == null) {
+                box[0] = WriteResult.Rejected(MatchCopy.GONE)
+            } else {
+                settleTransfer(row, transfer)
+            }
+        }
+        return box[0]
+    }
+
+    /**
+     * Folds [bank] and one side of a transfer into one, still a transfer and still linked with its other side, which
+     * is not changed otherwise. It keeps the bank's id, and the transfer's own category when it has one (a transfer
+     * to an off-budget account).
+     */
+    private fun settleTransfer(
+        bank: MatchSide,
+        transfer: MatchSide,
+    ) {
+        val note =
+            listOf(transfer.note, bank.note)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .plus(evidence(bank, transfer))
+                .joinToString("\n")
+        val kept = MergeBook(session).fold(transfer.id, bank.id)
+        SyncSchema.writeRow(session, "transactions", kept, "notes" to note)
+        if (transfer.categoryId != null) SyncSchema.writeRow(session, "transactions", kept, "category" to transfer.categoryId)
     }
 
     /**

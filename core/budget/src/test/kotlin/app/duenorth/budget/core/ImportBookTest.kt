@@ -352,6 +352,222 @@ class ImportBookTest {
         }
     }
 
+    // For a few days a bank sends a charge both pending and posted, often worded differently: it is one charge.
+    @Test
+    fun pendingAndPostedCopiesSentTogetherAreOneRow() {
+        withBook { session, _, import ->
+            assertEquals(1, sync(import, PENDING_COFFEE))
+            assertEquals(0, sync(import, PENDING_COFFEE, POSTED_COFFEE))
+            assertEquals(0, sync(import, POSTED_COFFEE))
+            assertEquals(1, alive(session))
+        }
+        withBook { session, _, import ->
+            assertEquals(1, sync(import, PENDING_COFFEE, POSTED_COFFEE))
+            assertEquals(0, sync(import, PENDING_COFFEE, POSTED_COFFEE))
+            assertEquals(0, sync(import, POSTED_COFFEE))
+            val row = session.query("SELECT cleared, financial_id FROM transactions WHERE IFNULL(tombstone, 0) = 0").single()
+            assertEquals(true, row.bool("cleared"))
+            assertEquals("b-1", row.str("financial_id"))
+        }
+    }
+
+    // Two purchases stay two: another shop, or the same one on another day.
+    @Test
+    fun aPendingAndAPostedPurchaseOfTheSameAmountStayTwo() {
+        withBook { _, _, import -> assertEquals(2, sync(import, PENDING_COFFEE.copy(payee = "Shell 12"), POSTED_COFFEE)) }
+        withBook { _, _, import -> assertEquals(2, sync(import, PENDING_COFFEE.copy(date = 20261227), POSTED_COFFEE)) }
+    }
+
+    // A bank row skipped for an entry of the same day, amount and payee stays skipped once the entry is renamed.
+    @Test
+    fun aRenamedEntryKeepsItsBankCopyAway() {
+        withBook { session, register, import ->
+            register.save(draft("mine", 20261226, "Starbucks", -2_600))
+            assertEquals(0, sync(import, POSTED_COFFEE))
+            register.save(draft("mine", 20261226, "Coffee", -2_600))
+            assertEquals(0, sync(import, POSTED_COFFEE))
+            assertEquals(1, alive(session))
+        }
+    }
+
+    @Test
+    fun aSplitPendingRowFindsItsPostedCopy() {
+        withBook { session, _, import ->
+            sync(import, PENDING_COFFEE)
+            session.exec("UPDATE transactions SET isParent = 1")
+            assertEquals(0, sync(import, POSTED_COFFEE))
+            assertEquals(1, alive(session))
+        }
+    }
+
+    // Two devices each imported one charge before seeing the other's: one stays, with the category either was given.
+    @Test
+    fun twoCopiesOfOneBankRowBecomeOne() {
+        withBook { session, _, import ->
+            twin(session, "a", "b-1")
+            twin(session, "b", "b-1", category = "c-food")
+            // A real second purchase the next day, under its own id, is not touched now or by a later sync.
+            twin(session, "other", "b-2", date = 20261227)
+            repeat(2) { assertEquals(0, sync(import, POSTED_COFFEE)) }
+            val alive = session.query("SELECT id, category FROM transactions WHERE IFNULL(tombstone, 0) = 0 ORDER BY id")
+            assertEquals(listOf("b" to "c-food", "other" to null), alive.map { it.str("id") to it.str("category") })
+        }
+    }
+
+    // Merging two copies by hand leaves the next day's purchase of the same amount alone as well.
+    @Test
+    fun mergingTwoCopiesByHandNeverCostsAnotherPurchase() {
+        withBook { session, _, import ->
+            twin(session, "a", "b-1")
+            twin(session, "b", "b-1", category = "c-food")
+            twin(session, "other", "b-2", date = 20261227)
+            assertEquals(WriteResult.Saved, MergeBook(session).merge(listOf("a", "b"), force = false))
+            repeat(2) { sync(import, POSTED_COFFEE) }
+            assertEquals(2, alive(session))
+        }
+    }
+
+    @Test
+    fun copiesFiledApartOrCalledNotDuplicatesAreLeft() {
+        withBook { session, _, import ->
+            session.exec("INSERT INTO categories (id, name, cat_group, sort_order) VALUES ('c-fun', 'Fun', 'g', 2)")
+            twin(session, "a", "b-1", category = "c-fun")
+            twin(session, "b", "b-1", category = "c-food")
+            twin(session, "c", "b-3")
+            twin(session, "d", "b-3")
+            AssistantBook(session, LocalDate.of(2026, 12, 29)) { UUID.randomUUID().toString() }.dismiss(AssistantBook.key("dup", "c", "d"))
+            sync(import, POSTED_COFFEE)
+            assertEquals(4, alive(session))
+        }
+    }
+
+    // A bank that lists one charge twice in a fetch, under one id, sent one charge.
+    @Test
+    fun oneBankIdTwiceInAFetchIsOneRow() {
+        withBook { session, _, _ ->
+            val account = BankLinkedAccount("checking", "Checking", "simpleFin", "bank-1")
+            val book = BankSyncBook(session, FakeBankSyncTransport(emptyList()))
+            val fetch = BankFetch(listOf(PENDING_COFFEE.copy(financialId = "b-1"), POSTED_COFFEE, POSTED_COFFEE), null, since = 20260801)
+            assertEquals(1, book.store(account, fetch, 0L) { UUID.randomUUID().toString() })
+            assertEquals(true, session.query("SELECT cleared FROM transactions").single().bool("cleared"))
+        }
+    }
+
+    private fun twin(
+        session: SqlSession,
+        id: String,
+        financialId: String,
+        date: Int = 20261226,
+        category: String? = null,
+    ) = session.exec(
+        """
+        INSERT INTO transactions (id, acct, amount, description, date, category, financial_id, raw_synced_data, tombstone, cleared,
+            reconciled, isParent, isChild)
+        VALUES (?, 'checking', -2600, 'p-cafe', ?, ?, ?, ?, 0, 1, 0, 0, 0)
+        """.trimIndent(),
+        listOf(id, date, category, financialId, BOOKED),
+    )
+
+    // The bank's copy of a transfer already here is that transfer, whatever the bank calls it.
+    @Test
+    fun bankCopyOfATransferIsTheTransfer() {
+        withBook { session, _, import ->
+            transfer(session, "t1", 20261005)
+            val bank = ParsedImportRow(20261007, "ONLINE XFER 991", -20_000, financialId = "x-1", raw = BOOKED)
+            repeat(2) { assertEquals(0, sync(import, bank)) }
+            assertEquals(2, alive(session))
+            val row = session.query("SELECT * FROM transactions WHERE id = 't1'").single()
+            assertEquals("x-1", row.str("financial_id"))
+            assertEquals("t1-other", row.str("transferred_id"))
+            assertEquals("p-savings", row.str("description"))
+            assertEquals(true, row.bool("cleared"))
+            // The next one of the same amount is new: the transfer already has its bank row.
+            assertEquals(1, sync(import, bank, bank.copy(date = 20261009, financialId = "x-2")))
+        }
+    }
+
+    // Pending first, then posted under a new id: still the one transfer, matched or made one by hand.
+    @Test
+    fun pendingCopyOfATransferPostsOntoIt() {
+        withBook { session, _, import ->
+            transfer(session, "t1", 20261005)
+            val pending = ParsedImportRow(20261006, "XFER", -20_000, financialId = "p-1", pending = true, raw = UNBOOKED)
+            val posted = ParsedImportRow(20261008, "XFER", -20_000, financialId = "b-1", raw = BOOKED)
+            assertEquals(0, sync(import, pending))
+            assertEquals(false, session.query("SELECT cleared FROM transactions WHERE id = 't1'").single().bool("cleared"))
+            // The bank dropping the pending copy never deletes one side of a transfer.
+            assertEquals(1, sync(import, ParsedImportRow(20261006, "Cafe", -500, financialId = "c-1")))
+            assertEquals(0, sync(import, posted))
+            assertEquals(0, sync(import, pending, posted))
+            assertEquals(3, alive(session))
+            val row = session.query("SELECT cleared, financial_id FROM transactions WHERE id = 't1'").single()
+            assertEquals(true, row.bool("cleared"))
+            assertEquals("b-1", row.str("financial_id"))
+        }
+    }
+
+    @Test
+    fun alikeTransfersEachTakeOneBankRow() {
+        withBook { session, _, import ->
+            transfer(session, "t1", 20261005)
+            transfer(session, "t2", 20261005)
+            val first = ParsedImportRow(20261006, "XFER", -20_000, financialId = "x-1")
+            assertEquals(0, sync(import, first, first.copy(financialId = "x-2")))
+            assertEquals(4, alive(session))
+        }
+    }
+
+    // Two bank rows could each be the transfer, or one already here could: both come in, and the inbox asks.
+    @Test
+    fun aTransferTwoBankRowsCouldBeIsLeftToThePerson() {
+        withBook { session, _, import ->
+            transfer(session, "t1", 20261005)
+            val first = ParsedImportRow(20261006, "XFER", -20_000, financialId = "x-1")
+            assertEquals(2, sync(import, first, first.copy(payee = "Shop", financialId = "x-2")))
+            assertEquals(1, sync(import, first.copy(date = 20261007, financialId = "x-3")))
+            assertEquals(null, session.query("SELECT financial_id FROM transactions WHERE id = 't1'").single().str("financial_id"))
+        }
+    }
+
+    @Test
+    fun aTransferFarOffOrOfAnotherAmountIsNotTheBankRow() {
+        withBook { session, _, import ->
+            transfer(session, "t1", 20261005)
+            assertEquals(1, sync(import, ParsedImportRow(20261013, "XFER", -20_000, financialId = "x-1")))
+            assertEquals(1, sync(import, ParsedImportRow(20261005, "XFER", -20_001, financialId = "x-2")))
+        }
+    }
+
+    private fun sync(
+        import: ImportBook,
+        vararg rows: ParsedImportRow,
+    ): Int = import.confirm("checking", rows.toList(), review = false, bankSince = 20260801).addedIds.size
+
+    /** $200 from checking to savings, not cleared, with no bank row on either side. */
+    private fun transfer(
+        session: SqlSession,
+        id: String,
+        date: Int,
+    ) {
+        session.exec(
+            "INSERT OR IGNORE INTO accounts (id, name, offbudget, type, sort_order) VALUES ('savings', 'Savings', 0, 'savings', 2)",
+        )
+        session.exec("INSERT OR IGNORE INTO payees (id, name, transfer_acct) VALUES ('p-savings', '', 'savings')")
+        session.exec("INSERT OR IGNORE INTO payees (id, name, transfer_acct) VALUES ('p-checking', '', 'checking')")
+        listOf(
+            listOf(id, "checking", -20_000, "p-savings", date, "$id-other"),
+            listOf("$id-other", "savings", 20_000, "p-checking", date, id),
+        ).forEach { values ->
+            session.exec(
+                """
+                INSERT INTO transactions (id, acct, amount, description, date, transferred_id, tombstone, cleared, reconciled, isParent, isChild)
+                VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, 0)
+                """.trimIndent(),
+                values,
+            )
+        }
+    }
+
     @Test
     fun lockedOrHandClearedRowsAreNeverPending() {
         assertEquals(true, BankPending.isPending(UNBOOKED, cleared = false, reconciled = false))
@@ -627,3 +843,6 @@ class ImportBookTest {
 
 private const val UNBOOKED = """{"booked":false,"transactionId":"p-1","amount":"-15.99"}"""
 private const val BOOKED = """{"booked":true,"transactionId":"b-1"}"""
+private val PENDING_COFFEE =
+    ParsedImportRow(20261226, "STARBUCKS 800-782-7282", -2_600, financialId = "p-1", pending = true, raw = UNBOOKED)
+private val POSTED_COFFEE = ParsedImportRow(20261226, "Starbucks", -2_600, financialId = "b-1", raw = BOOKED)

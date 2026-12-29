@@ -45,7 +45,7 @@ internal fun MatchPanel(
         MetroText(MatchCopy.POSSIBLE_MATCH, Metro.typography.groupHeader, color = Metro.accent.text)
         MatchSideLine(MatchCopy.FROM_BANK, pair.bank, money, showAccount = true)
         MatchLink(pair)
-        MatchSideLine(MatchCopy.ENTERED, pair.entered, money, showAccount = false)
+        MatchSideLine(if (pair.entered.transfer) MatchCopy.YOUR_TRANSFER else MatchCopy.ENTERED, pair.entered, money, showAccount = false)
         MatchButtons(pair, onMatch, onNotAMatch)
     }
 }
@@ -81,7 +81,8 @@ internal fun matchDetail(
     listOfNotNull(
         RegisterEntry.registerDateLabel(side.date),
         side.accountName.takeIf { showAccount && it.isNotBlank() },
-        side.categoryName.ifBlank { MatchCopy.NO_CATEGORY },
+        // A transfer between budget accounts has no category to miss.
+        side.categoryName.ifBlank { if (side.transfer) null else MatchCopy.NO_CATEGORY },
         side.note
             .lineSequence()
             .firstOrNull()

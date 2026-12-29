@@ -105,6 +105,70 @@ class MatchBookTest {
         }
     }
 
+    @Test
+    fun aBankRowPairsWithATransferAndMatchingKeepsTheTransferLinked() {
+        db { session ->
+            bank(session, "bank", date = 20261015)
+            transfer(session, date = 20261014)
+            val pair = MatchFinder.find(session).single()
+            assertEquals("near-side", pair.entered.id)
+            assertTrue(pair.entered.transfer)
+            assertEquals("transfer to Checking", pair.entered.payee)
+            assertEquals(WriteResult.Saved, MatchBook(session, TODAY).match("bank", "near-side"))
+            assertLinked(session)
+            assertTrue(MatchFinder.find(session).isEmpty())
+        }
+    }
+
+    @Test
+    fun aRowCanBeMatchedByHandWithATransferTooFarOffToBeOffered() {
+        db { session ->
+            bank(session, "bank", date = 20261015)
+            transfer(session, date = 20260925)
+            assertTrue(MatchFinder.find(session).isEmpty())
+            val row = ShellReader.read(session, BudgetMetadata("home", "Home"), TODAY).inbox.single { it.id == "bank" }
+            assertEquals(listOf(TransferOption("near-side", "transfer to Checking", 20260925)), row.transferOptions)
+            assertEquals(WriteResult.Saved, MatchBook(session, TODAY).matchTransfer("bank", "near-side"))
+            assertLinked(session)
+            assertEquals(WriteResult.Rejected(MatchCopy.GONE), MatchBook(session, TODAY).matchTransfer("bank", "near-side"))
+        }
+    }
+
+    @Test
+    fun aTransferToAnotherAmountOrAccountIsNotOffered() {
+        db { session ->
+            bank(session, "bank", date = 20261015)
+            transfer(session, date = 20261014, amount = -900)
+            val row = ShellReader.read(session, BudgetMetadata("home", "Home"), TODAY).inbox.single { it.id == "bank" }
+            assertTrue(row.transferOptions.isEmpty())
+            assertEquals(WriteResult.Rejected(MatchCopy.GONE), MatchBook(session, TODAY).matchTransfer("bank", "near-side"))
+        }
+    }
+
+    /** One transaction left on each side, the bank's on the card, each naming the other. */
+    private fun assertLinked(session: SqlSession) {
+        val alive = session.query("SELECT * FROM transactions WHERE IFNULL(tombstone, 0) = 0").associateBy { it.str("id") }
+        assertEquals(setOf("bank", "far-side"), alive.keys)
+        assertEquals("far-side", alive["bank"]!!.str("transferred_id"))
+        assertEquals("bank", alive["far-side"]!!.str("transferred_id"))
+        assertEquals("p-to-checking", alive["bank"]!!.str("description"))
+        assertEquals("f-1", alive["bank"]!!.str("financial_id"))
+        assertNull(alive["bank"]!!.str("category"))
+    }
+
+    private fun transfer(
+        session: SqlSession,
+        date: Int,
+        amount: Long = -575,
+    ) {
+        session.exec("INSERT INTO payees (id, name, transfer_acct) VALUES ('p-to-checking', '', 'checking')")
+        session.exec("INSERT INTO payees (id, name, transfer_acct) VALUES ('p-to-visa', '', 'visa')")
+        insert(session, "near-side", date, amount, "visa", "p-to-checking", null, null, null, null)
+        insert(session, "far-side", date, -amount, "checking", "p-to-visa", null, null, null, null)
+        session.exec("UPDATE transactions SET transferred_id = 'far-side' WHERE id = 'near-side'")
+        session.exec("UPDATE transactions SET transferred_id = 'near-side' WHERE id = 'far-side'")
+    }
+
     private fun entered(
         session: SqlSession,
         id: String,

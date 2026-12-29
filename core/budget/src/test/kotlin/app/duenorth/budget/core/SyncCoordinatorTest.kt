@@ -182,6 +182,28 @@ class SyncCoordinatorTest {
         }
     }
 
+    // The web app imported the charge and this phone has not pulled it yet: the bank sync must not add it again.
+    @Test
+    fun aChargeAnotherDeviceImportedIsNotImportedAgain() {
+        scenario {
+            val remote = server.addFile("Home", budgetBytes())
+            assertEquals(OpenResult.Opened, openSignedIn(remote))
+            library.useDatabase(remote.fileId) { session ->
+                session.exec(
+                    "UPDATE accounts SET account_sync_source = ?, account_id = ? WHERE id = ?",
+                    listOf("simpleFin", "bank-checking", "checking"),
+                )
+            }
+            mapOf("acct" to "S:checking", "amount" to "N:-3000", "date" to "N:20261005", "financial_id" to "S:sf-1")
+                .forEach { (column, value) -> server.appendChange(remote.fileId, "transactions", "from-web", column, value) }
+            opened.bank.rows = listOf(ParsedImportRow(20261005, "Starbucks", -3_000L, financialId = "sf-1"))
+            sync.syncBanks(remote.fileId)
+            val live = "SELECT id FROM transactions WHERE financial_id = 'sf-1' AND IFNULL(tombstone, 0) = 0"
+            val held = library.useDatabase(remote.fileId) { session -> session.query(live).map { it.str("id") } }
+            assertEquals(listOf("from-web"), held)
+        }
+    }
+
     @Test
     fun aSaveGoesThroughWhileTheBankIsStillAnswering() {
         scenario {

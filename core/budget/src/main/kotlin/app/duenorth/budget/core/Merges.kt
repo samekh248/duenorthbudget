@@ -80,6 +80,20 @@ class MergeBook(
         return WriteResult.Saved
     }
 
+    /** Merges two live rows already checked, inside the caller's transaction; the id of the one kept. */
+    internal fun fold(
+        aId: String,
+        bId: String,
+    ): String = mergePair(aId, bId)
+
+    /** Merges [dropId], a second copy of one bank row, into [keepId], inside the caller's transaction. */
+    internal fun foldTwin(
+        keepId: String,
+        dropId: String,
+    ) {
+        mergeNoTransfer(load(keepId)!!, load(dropId)!!, keepFirst = true)
+    }
+
     private fun mergePair(
         aId: String,
         bId: String,
@@ -131,8 +145,9 @@ class MergeBook(
     private fun mergeNoTransfer(
         a: Txn,
         b: Txn,
+        keepFirst: Boolean = false,
     ): String {
-        val (keep, drop) = keepDrop(a, b)
+        val (keep, drop) = if (keepFirst) a to b else keepDrop(a, b)
         val keepParts = if (keep.parent) children(keep.id) else emptyList()
         val dropParts = if (drop.parent) children(drop.id) else emptyList()
         val shared =
@@ -152,7 +167,11 @@ class MergeBook(
             write(keep.id, "category" to category, *shared)
         }
         // A bank copy merged away keeps its bank id and is marked, so no sync brings it back.
-        if (drop.importedId != null) {
+        if (drop.importedId != null && drop.importedId == keep.importedId) {
+            // Two copies of one bank row: the kept one holds the id. Left on the deleted copy too, it would make the
+            // kept one look like a copy that came back after a merge.
+            write(drop.id, "tombstone" to 1, "financial_id" to null)
+        } else if (drop.importedId != null) {
             write(drop.id, "tombstone" to 1, "raw_synced_data" to BankPending.markMerged(drop.raw))
         } else {
             write(drop.id, "tombstone" to 1)

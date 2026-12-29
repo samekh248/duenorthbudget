@@ -150,6 +150,8 @@ class InboxActions(
     val onNotAMatch: (MatchPair) -> Unit = {},
     /** Makes the row the transfer it was guessed to be. */
     val onTransfer: (String) -> Unit = {},
+    /** Matches the row with a transfer already in its account, by their ids. */
+    val onMatchTransfer: (String, String) -> Unit = { _, _ -> },
     /** Splits the row the way the saved split it looks like does. */
     val onSplit: (String) -> Unit = {},
     /** The row menu's select: select mode with this row already checked. Null leaves select off the menu. */
@@ -455,6 +457,9 @@ internal fun inboxMenuItems(
     // As every row menu: select first, the row's verbs, delete last (drawn in the accent).
     listOfNotNull(
         actions.onSelect?.let { select -> RowMenuCopy.SELECT to { select(row.id) } },
+        *row.transferOptions
+            .map { MatchCopy.matchTransfer(it.label, it.date).lowercase() to { actions.onMatchTransfer(row.id, it.transferId) } }
+            .toTypedArray(),
         row.transfer?.let { it.label(row.amountMinor).lowercase() to { actions.onTransfer(row.id) } },
         row.split?.let { "${SavedSplitCopy.SPLIT_AS} ${it.name.lowercase()}" to { actions.onSplit(row.id) } },
         row.suggestionId?.let { InboxCopy.ACCEPT to { onAccept(row.id) } },
@@ -652,6 +657,10 @@ private fun FeaturedPanel(
                         AcceptButton { onAccept(row.id) }
                     }
                     MetroButton(InboxCopy.CATEGORIZE, Modifier.testTag("inbox-featured-categorize")) { onCategorize(row.id) }
+                    // The menu names each transfer it could be, so the pick is never blind.
+                    if (row.transferOptions.isNotEmpty()) {
+                        MetroButton(MatchCopy.MATCH_TRANSFER, Modifier.testTag("inbox-featured-match-transfer")) { onMenu(row, bounds) }
+                    }
                 }
             }
         }
