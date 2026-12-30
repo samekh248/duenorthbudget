@@ -18,6 +18,7 @@ import app.duenorth.budget.core.GroupRow
 import app.duenorth.budget.core.MonthShell
 import app.duenorth.budget.design.MonthWindow
 import app.duenorth.budget.design.components.MetroAppBar
+import app.duenorth.budget.design.theme.MetroStyle
 import app.duenorth.budget.design.theme.MetroTheme
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -115,30 +116,60 @@ class CloseOutScreenshotTest {
         run(4200)
     }
 
+    /** The card in every style but Metro (the shots above), open, rough and closed, light and dark. */
+    @Test
+    fun styles() {
+        var shot by androidx.compose.runtime.mutableStateOf(Triple(MetroStyle.Default, false, CloseOutCard(normal, false, today = day)))
+        compose.setContent { AssistantWith(shot.third, shot.second, shot.first) }
+        MetroStyle.entries.filter { it != MetroStyle.Default }.forEach { style ->
+            listOf(false, true).forEach { dark ->
+                val mode = if (dark) "dark" else "light"
+                listOf(
+                    "" to CloseOutCard(normal, false, today = day),
+                    "_rough" to CloseOutCard(rough, false, today = day),
+                    "_closed" to CloseOutCard(settled, true, today = day),
+                ).forEach { (kind, card) ->
+                    shot = Triple(style, dark, card)
+                    compose.waitForIdle()
+                    captureScreenRoboImage("src/test/snapshots/style_${style.id}_close_out_card${kind}_$mode.png")
+                }
+            }
+        }
+    }
+
+    private val day = LocalDate.of(2026, 10, 29)
+
+    @androidx.compose.runtime.Composable
+    private fun AssistantWith(
+        card: CloseOutCard,
+        dark: Boolean,
+        style: MetroStyle = MetroStyle.Default,
+    ) {
+        MetroTheme(darkTheme = dark, style = style) {
+            Column(Modifier.fillMaxSize()) {
+                HomePivot(
+                    shell = shell,
+                    loading = false,
+                    openMonth = shell.month,
+                    monthWindow = MonthWindow.around(shell.month),
+                    initialSection = ScreenBar.HOME_ASSISTANT,
+                    onGesture = {},
+                    modifier = Modifier.weight(1f),
+                    assistant = AssistantUi(report = sampleAssistant()),
+                    closeOut = card,
+                )
+                MetroAppBar(emptyList(), false, {}, windowInsets = WindowInsets(0))
+            }
+        }
+    }
+
     private fun assistant(
         name: String,
         dark: Boolean,
         review: CloseOutReview,
         closed: Boolean = false,
     ) {
-        compose.setContent {
-            MetroTheme(darkTheme = dark) {
-                Column(Modifier.fillMaxSize()) {
-                    HomePivot(
-                        shell = shell,
-                        loading = false,
-                        openMonth = shell.month,
-                        monthWindow = MonthWindow.around(shell.month),
-                        initialSection = ScreenBar.HOME_ASSISTANT,
-                        onGesture = {},
-                        modifier = Modifier.weight(1f),
-                        assistant = AssistantUi(report = sampleAssistant()),
-                        closeOut = CloseOutCard(review, closed, today = LocalDate.of(2026, 10, 29)),
-                    )
-                    MetroAppBar(emptyList(), false, {}, windowInsets = WindowInsets(0))
-                }
-            }
-        }
+        compose.setContent { AssistantWith(CloseOutCard(review, closed, today = day), dark) }
         compose.waitForIdle()
         captureScreenRoboImage("src/test/snapshots/$name.png")
     }

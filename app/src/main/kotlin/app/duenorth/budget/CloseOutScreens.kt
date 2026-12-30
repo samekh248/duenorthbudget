@@ -18,16 +18,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -42,6 +45,7 @@ import app.duenorth.budget.core.CurrencySpec
 import app.duenorth.budget.core.MoneyFormat
 import app.duenorth.budget.design.MetroMotion
 import app.duenorth.budget.design.components.MetroText
+import app.duenorth.budget.design.components.TonalCorner
 import app.duenorth.budget.design.components.metroPress
 import app.duenorth.budget.design.theme.Metro
 import app.duenorth.budget.design.theme.MetroDimens
@@ -85,10 +89,17 @@ internal fun CloseOutAssistantCard(
 ) {
     val review = card.review
     val today = card.today
+    val style = Metro.style
+    // Tonal rounds the card like the assistant's other cards, its figures like chips, and its button to a pill;
+    // every other style keeps Metro's square corners.
+    val cardClip = if (style.tonal) Modifier.clip(RoundedCornerShape(TonalCorner.Card)) else Modifier
+    val chip = if (style.tonal) RoundedCornerShape(TonalCorner.Control) else RectangleShape
+    val button = if (style.tonal) RoundedCornerShape(percent = 50) else RectangleShape
     if (card.closed) {
         Row(
             modifier
                 .fillMaxWidth()
+                .then(cardClip)
                 .background(Metro.colors.chrome)
                 .metroPress(onOpen)
                 .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -111,6 +122,7 @@ internal fun CloseOutAssistantCard(
     Column(
         modifier
             .fillMaxWidth()
+            .then(cardClip)
             .background(fill)
             .metroPress(onOpen)
             .padding(16.dp)
@@ -130,7 +142,7 @@ internal fun CloseOutAssistantCard(
                 CloseOutCopy.LEFT to "${review.left.size} · ${money(review.leftMinor)}",
                 CloseOutCopy.OVER to "${review.over.size} · ${money(review.overMinor)}",
             ).forEach { (label, figure) ->
-                Column(Modifier.weight(1f).background(Color.White.copy(alpha = 0.18f)).padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Column(Modifier.weight(1f).background(Color.White.copy(alpha = 0.18f), chip).padding(horizontal = 8.dp, vertical = 6.dp)) {
                     MetroText(label, Metro.typography.caption, color = ink, maxLines = 1)
                     MetroText(figure, Metro.typography.groupHeader, color = ink, maxLines = 1, softWrap = false)
                 }
@@ -140,8 +152,14 @@ internal fun CloseOutAssistantCard(
             Modifier
                 .padding(top = 12.dp)
                 .fillMaxWidth()
-                .border(2.dp, ink)
-                .padding(vertical = 8.dp),
+                // Compact's buttons are filled rather than outlined.
+                .then(
+                    if (style.mobile10) {
+                        Modifier.background(Color.White.copy(alpha = 0.24f))
+                    } else {
+                        Modifier.border(2.dp, ink, button)
+                    },
+                ).padding(vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             MetroText(
