@@ -9,6 +9,9 @@ enum class PreviewRowStatus { New, Duplicate }
 /** A copy that came back sits this close to the one it was merged into, as the assistant's duplicates do. */
 private const val RETURNED_DAYS = AssistantReader.DUPLICATE_DAYS
 
+/** The first word two spellings of one shop share is at least this long, so "the" or "sq" never ties two. */
+private const val SHOP_LETTERS = 4
+
 /** A held row's payee is the bank's: its payee id, or the bank's spelling it kept. Takes the id and two spellings. */
 private const val SAME_PAYEE = "(description = ? OR lower(imported_description) IN (lower(?), lower(?)))"
 
@@ -156,13 +159,22 @@ class ImportBook(
         session.transaction {
             // Matched before anything is added, so a row added now is never taken for the next one's copy.
             val matches = matchHeld(accountId, candidates, bankSince)
+            // The pending copy of a charge this same fetch also carries posted goes in first, for the posted one to clear.
+            val pendingFirst = matches.postsWith.values.associateWith { insertImported(accountId, candidates[it]) }
+            added += pendingFirst.values
             candidates.forEachIndexed { index, row ->
-                val held = matches.held[index]
+                if (index in pendingFirst) return@forEachIndexed
+                val held = matches.held[index] ?: matches.postsWith[index]?.let { pendingFirst[it] }
                 if (held != null) {
                     // A row the bank has posted since clears the pending copy, as Actual's sync does.
-                    if (!row.pending) settlePending(held, row, takeAmount = index in matches.newAmount)
+                    if (index in matches.transfers) {
+                        adopt(held, row)
+                    } else if (!row.pending) {
+                        settlePending(held, row, takeAmount = index in matches.newAmount)
+                    }
                     // A pending row the person deleted keeps the posted id too, so the next sync finds it by that id.
                     if (index in matches.deletedPending) rememberPosted(held, row)
+                    if (index in matches.sameDay) rememberSameDay(held, row)
                     skipped++
                     return@forEachIndexed
                 }
@@ -182,8 +194,54 @@ class ImportBook(
                 )
             }
         }
+        foldTwins(accountId)
         foldReturned(accountId)
         return ImportConfirmResult(batchId, added, skipped)
+    }
+
+    /**
+     * Makes one of two live copies of one bank row: the same bank id and amount, both from bank sync, as when the web
+     * app and this phone each import a charge before seeing the other's. The one with a category stays, else the
+     * lower id, so two devices tidying at once keep the same one. Copies filed under different categories, locked,
+     * split or transfers, or that the person called not duplicates, are left for them. Returns how many it folded.
+     */
+    fun foldTwins(accountId: String): Int {
+        val twins =
+            session
+                .query(
+                    """
+                    SELECT t.id AS id, t.financial_id AS financial_id, t.amount AS amount, t.category AS category
+                    FROM transactions t
+                    WHERE t.acct = ? AND IFNULL(t.financial_id, '') <> '' AND t.raw_synced_data IS NOT NULL
+                        AND ${MatchFinder.candidate("t")}
+                        AND EXISTS (
+                            SELECT 1 FROM transactions o
+                            WHERE o.acct = t.acct AND o.financial_id = t.financial_id AND o.id <> t.id AND IFNULL(o.tombstone, 0) = 0
+                        )
+                    """.trimIndent(),
+                    listOf(accountId),
+                ).groupBy { it.str("financial_id") to it.long("amount") }
+                .values
+                .filter { it.size > 1 }
+        if (twins.isEmpty()) return 0
+        val dismissed = AssistantBook.dismissed(session)
+        val book = MergeBook(session)
+        var folded = 0
+        session.transaction {
+            twins.forEach { copies ->
+                if (copies.mapNotNull { it.str("category")?.ifBlank { null } }.distinct().size > 1) return@forEach
+                val ids =
+                    copies
+                        .sortedWith(compareBy<SqlRow> { it.str("category").isNullOrBlank() }.thenBy { it.str("id") })
+                        .mapNotNull { it.str("id") }
+                if (dismissed.any { key -> ids.count { it in key } > 1 }) return@forEach
+                ids.drop(1).forEach {
+                    book.foldTwin(ids.first(), it)
+                    folded++
+                }
+            }
+        }
+        return folded
     }
 
     /**
@@ -323,7 +381,15 @@ class ImportBook(
             }
         val free = near.filter { it.id !in taken }
         if (free.isNotEmpty()) return free.singleOrNull()?.id
-        return near.filter { it.id in heldByPending && samePayee(it, row) }.singleOrNull()?.id
+        return near
+            .filter {
+                it.id in heldByPending &&
+                    (
+                        samePayee(it, row) ||
+                            alikeShop(listOfNotNull(it.importedPayee, payeeName(it.payeeId)), listOfNotNull(row.payee, row.importedPayee))
+                    )
+            }.singleOrNull()
+            ?.id
     }
 
     /**
@@ -425,6 +491,7 @@ class ImportBook(
     /**
      * Bank rows of [amount] cleared or locked before the bank posted them, by hand or by a merge with a cleared row:
      * still known only by their pending id, so the posted copy, under a new id, is found by them as by a pending row.
+     * A pending row split, or made or matched to a transfer, counts too, cleared or not: the sync never drops those.
      */
     private fun unsettledRows(
         accountId: String,
@@ -436,8 +503,9 @@ class ImportBook(
                 SELECT t.id, t.date, t.amount, t.description, t.imported_description, t.raw_synced_data, t.financial_id
                 FROM transactions t
                 WHERE t.acct = ? AND t.amount = ? AND IFNULL(t.tombstone, 0) = 0
-                    AND IFNULL(t.isParent, 0) = 0 AND IFNULL(t.isChild, 0) = 0 AND t.transferred_id IS NULL
-                    AND (IFNULL(t.cleared, 0) = 1 OR IFNULL(t.reconciled, 0) = 1) AND t.raw_synced_data IS NOT NULL
+                    AND IFNULL(t.isChild, 0) = 0
+                    AND (t.transferred_id IS NOT NULL OR IFNULL(t.isParent, 0) = 1 OR IFNULL(t.cleared, 0) = 1 OR IFNULL(t.reconciled, 0) = 1)
+                    AND t.raw_synced_data IS NOT NULL
                 """.trimIndent(),
                 listOf(accountId, amount),
             ).filter { BankPending.unsettled(it.str("raw_synced_data"), it.str("financial_id")) }
@@ -518,6 +586,18 @@ class ImportBook(
         val raw: String? = null,
     )
 
+    /** The same shop worded two ways, as a bank does before and after posting: "STARBUCKS 800-782" and "Starbucks". */
+    private fun alikeShop(
+        a: List<String>,
+        b: List<String>,
+    ): Boolean {
+        fun lead(name: String) = Regex("[\\p{L}']+").find(name.lowercase())?.value
+
+        val ours = a.mapNotNull(::lead).toSet()
+        val exact = a.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        return b.any { name -> name.trim().lowercase() in exact || lead(name)?.let { it.length >= SHOP_LETTERS && it in ours } == true }
+    }
+
     private fun samePayee(
         held: PendingRow,
         row: ParsedImportRow,
@@ -560,6 +640,19 @@ class ImportBook(
     }
 
     /**
+     * Gives a row found by its day, amount and payee the bank's id when it has none, so renaming its payee or moving
+     * its date later doesn't bring the bank's copy in beside it.
+     */
+    private fun rememberSameDay(
+        id: String,
+        row: ParsedImportRow,
+    ) {
+        val held =
+            session.query("SELECT financial_id FROM transactions WHERE id = ?", listOf(id)).firstOrNull() ?: return
+        if (held.str("financial_id").isNullOrBlank()) adopt(id, row)
+    }
+
+    /**
      * Clears a pending row the bank has now posted, and takes the posted row's id so the next sync knows it. The
      * pending copy stays in `raw_synced_data`, as Actual's sync keeps it, so the pending id still finds the row while
      * the bank goes on sending it. [takeAmount]: the bank posted another amount (a tip, a fuel hold).
@@ -586,6 +679,13 @@ class ImportBook(
         if (!row.financialId.isNullOrBlank()) values += "financial_id" to row.financialId
         if (takeAmount) values += "amount" to row.amountMinor
         SyncSchema.writeRow(session, "transactions", id, *values.toTypedArray())
+        // A split's parts clear with it, as Actual's sync clears them.
+        session
+            .query(
+                "SELECT id FROM transactions WHERE parent_id = ? AND IFNULL(isChild, 0) = 1 AND IFNULL(tombstone, 0) = 0",
+                listOf(id),
+            ).mapNotNull { it.str("id") }
+            .forEach { SyncSchema.writeRow(session, "transactions", it, "cleared" to 1) }
     }
 
     private class HeldMatches(
@@ -594,6 +694,12 @@ class ImportBook(
         val newAmount: Set<Int>,
         /** Candidates that are the posted copy of a pending row the person deleted. */
         val deletedPending: Set<Int> = emptySet(),
+        /** Candidates that are the bank's copy of a transfer the account already holds. */
+        val transfers: Set<Int> = emptySet(),
+        /** Candidates found by day, amount and payee alone. */
+        val sameDay: Set<Int> = emptySet(),
+        /** New posted candidates, each with the new pending candidate that is the same charge before it posted. */
+        val postsWith: Map<Int, Int> = emptyMap(),
     )
 
     /**
@@ -621,12 +727,17 @@ class ImportBook(
                 .mapNotNull { byId[it] }
                 .toSet()
         val newAmount = mutableSetOf<Int>()
+        val sameDay = mutableSetOf<Int>()
         val held =
             candidates
                 .mapIndexed { index, row ->
                     byId[index]
                         ?: postedSameDay(accountId, row, heldByPosted)
-                        ?: (sameDayCopy(accountId, row, taken) ?: postedPending(accountId, row, taken, heldByPending))?.also { taken += it }
+                        ?: sameDayCopy(accountId, row, taken)?.also {
+                            taken += it
+                            sameDay += index
+                        }
+                        ?: postedPending(accountId, row, taken, heldByPending)?.also { taken += it }
                 }.toMutableList()
         if (bankSince != null) {
             candidates.forEachIndexed { index, row ->
@@ -637,6 +748,11 @@ class ImportBook(
                     newAmount += index
                 }
             }
+        }
+        val transfers = matchTransfers(accountId, candidates, held, taken)
+        transfers.forEach { (index, id) ->
+            held[index] = id
+            taken += id
         }
         // Last, a posted row nothing live stands for may be the posted copy of a pending row the person deleted.
         val deletedPending = mutableSetOf<Int>()
@@ -650,7 +766,130 @@ class ImportBook(
                 }
             }
         }
-        return HeldMatches(held, newAmount, deletedPending)
+        return HeldMatches(held, newAmount, deletedPending, transfers.keys, sameDay, postsWith(candidates, held))
+    }
+
+    /**
+     * New posted rows whose pending copy is new in the same fetch, as banks send both for a few days: the same day,
+     * amount and shop. Only the same day, so yesterday's posted coffee is never taken for today's pending one.
+     */
+    private fun postsWith(
+        candidates: List<ParsedImportRow>,
+        held: List<String?>,
+    ): Map<Int, Int> {
+        val new = candidates.indices.filter { held[it] == null }
+        val out = mutableMapOf<Int, Int>()
+        new.filter { !candidates[it].pending }.forEach { posted ->
+            val row = candidates[posted]
+            new
+                .firstOrNull {
+                    val pending = candidates[it]
+                    pending.pending && it !in out.values && pending.date == row.date && pending.amountMinor == row.amountMinor &&
+                        alikeShop(listOfNotNull(pending.payee, pending.importedPayee), listOfNotNull(row.payee, row.importedPayee))
+                }?.let { out[posted] = it }
+        }
+        return out
+    }
+
+    /**
+     * The transfers this account already holds that the unmatched [candidates] are the bank's copies of, by candidate:
+     * the same amount within the week Actual's sync allows, the closest dates first, each transfer taken once. Only a
+     * transfer no bank row stands for yet counts. One is left for the person to match when two candidates are equally
+     * close to it, or when an earlier bank row of its amount already sits near it and could be its copy.
+     */
+    private fun matchTransfers(
+        accountId: String,
+        candidates: List<ParsedImportRow>,
+        held: List<String?>,
+        taken: Set<String>,
+    ): Map<Int, String> {
+        val open = candidates.indices.filter { held[it] == null }
+        if (open.isEmpty()) return emptyMap()
+        val rows =
+            session.query(
+                """
+                SELECT t.id, t.date, t.amount, t.transferred_id FROM transactions t
+                WHERE t.acct = ? AND IFNULL(t.tombstone, 0) = 0
+                    AND IFNULL(t.isParent, 0) = 0 AND IFNULL(t.isChild, 0) = 0
+                    AND (
+                        (t.transferred_id IS NOT NULL AND IFNULL(t.financial_id, '') = '')
+                        OR (t.transferred_id IS NULL AND IFNULL(t.financial_id, '') <> '')
+                    )
+                """.trimIndent(),
+                listOf(accountId),
+            )
+        val (transfers, copies) = rows.partition { it.str("transferred_id") != null }
+        val copiesByAmount = copies.groupBy({ it.long("amount") }, { it.long("date").toInt() })
+        val free =
+            transfers
+                .filter { it.str("id") !in taken }
+                .filter { transfer ->
+                    copiesByAmount[transfer.long("amount")].orEmpty().none {
+                        MatchFinder.daysBetween(it, transfer.long("date").toInt()) <= MatchFinder.WINDOW_DAYS
+                    }
+                }.groupBy { it.long("amount") }
+        val pairs =
+            open
+                .flatMap { index ->
+                    free[candidates[index].amountMinor].orEmpty().map { transfer ->
+                        TransferPair(
+                            index,
+                            transfer.str("id").orEmpty(),
+                            MatchFinder.daysBetween(transfer.long("date").toInt(), candidates[index].date),
+                        )
+                    }
+                }.filter { it.days <= MatchFinder.WINDOW_DAYS }
+                .sortedWith(compareBy({ it.days }, { it.index }, { it.transferId }))
+        val out = mutableMapOf<Int, String>()
+        val used = mutableSetOf<String>()
+        for (pair in pairs) {
+            if (pair.index in out || pair.transferId in used) continue
+            val rivals =
+                pairs.filter {
+                    it.index != pair.index && it.index !in out && it.transferId == pair.transferId && it.days == pair.days
+                }
+            // A rival with a free transfer of its own, just as close, is no rival: two alike transfers on one day.
+            val contested =
+                rivals.any { rival ->
+                    pairs.none {
+                        it.index == rival.index && it.transferId != pair.transferId && it.transferId !in used && it.days <= rival.days
+                    }
+                }
+            if (contested) {
+                used += pair.transferId
+                continue
+            }
+            out[pair.index] = pair.transferId
+            used += pair.transferId
+        }
+        return out
+    }
+
+    private data class TransferPair(
+        val index: Int,
+        val transferId: String,
+        val days: Int,
+    )
+
+    /**
+     * Gives a row the bank had no hand in, a transfer or an entry, the bank's id and copy, so every later sync knows it, and clears it once the bank has posted it.
+     * Its payee, date, category and other side stay, as Actual's sync leaves them.
+     */
+    private fun adopt(
+        id: String,
+        row: ParsedImportRow,
+    ) {
+        val held =
+            session
+                .query("SELECT cleared, imported_description, raw_synced_data FROM transactions WHERE id = ?", listOf(id))
+                .firstOrNull() ?: return
+        val values = mutableListOf<Pair<String, Any?>>()
+        row.financialId?.takeIf { it.isNotBlank() }?.let { values += "financial_id" to it }
+        val spelling = (row.importedPayee ?: row.payee).ifBlank { null }
+        if (spelling != null && held.str("imported_description").isNullOrBlank()) values += "imported_description" to spelling
+        if (row.raw != null && held.str("raw_synced_data").isNullOrBlank()) values += "raw_synced_data" to row.raw
+        if (!row.pending && !held.bool("cleared")) values += "cleared" to 1
+        if (values.isNotEmpty()) SyncSchema.writeRow(session, "transactions", id, *values.toTypedArray())
     }
 
     private fun byFinancialId(

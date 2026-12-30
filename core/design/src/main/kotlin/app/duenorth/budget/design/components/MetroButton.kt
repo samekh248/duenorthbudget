@@ -27,7 +27,10 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.duenorth.budget.design.theme.Metro
@@ -45,10 +48,12 @@ import app.duenorth.budget.design.theme.Relief
 fun MetroButton(
     label: String,
     modifier: Modifier = Modifier,
+    /** An icon button: the glyph alone, the label only spoken by screen readers. */
+    glyph: AppGlyph? = null,
     onClick: () -> Unit,
 ) {
     val cell = if (LocalButtonCell.current) Modifier.fillMaxWidth() else Modifier.buttonCell()
-    MetroActionButton(label, modifier.then(cell), onClick)
+    MetroActionButton(label, modifier.then(cell), glyph, onClick)
 }
 
 /** Same button as [MetroButton]; kept for the screens that named the outlined style. */
@@ -58,16 +63,18 @@ fun MetroOutlineButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    MetroButton(label, modifier, onClick)
+    MetroButton(label, modifier, onClick = onClick)
 }
 
 /**
  * Buttons that belong together, two to a row at equal width, rows a gutter apart. An odd
- * last button keeps the left cell, so a page's buttons always line up on the same grid.
+ * last button keeps the left cell, so a page's buttons always line up on the same grid. Icon
+ * buttons are narrower, so a panel of them can ask for more [columns] and stay on one row.
  */
 @Composable
 fun MetroButtonGrid(
     modifier: Modifier = Modifier,
+    columns: Int = 2,
     content: @Composable () -> Unit,
 ) {
     val gutter = with(LocalDensity.current) { MetroDimens.Gutter.roundToPx() }
@@ -75,9 +82,13 @@ fun MetroButtonGrid(
         content = { CompositionLocalProvider(LocalButtonCell provides true, content = content) },
         modifier = modifier.fillMaxWidth(),
     ) { measurables, constraints ->
-        val cell = ((constraints.maxWidth - gutter) / 2).coerceAtLeast(0)
-        val placeables = measurables.map { it.measure(Constraints.fixedWidth(cell)) }
-        val rows = placeables.chunked(2)
+        val cell = ((constraints.maxWidth - gutter * (columns - 1)) / columns).coerceAtLeast(0)
+        // Every button in a row is as tall as the tallest, so one label that wraps does not stick out.
+        val rows =
+            measurables.chunked(columns).map { row ->
+                val tallest = row.maxOf { it.maxIntrinsicHeight(cell) }
+                row.map { it.measure(Constraints(minWidth = cell, maxWidth = cell, minHeight = tallest)) }
+            }
         val heights = rows.map { row -> row.maxOf { it.height } }
         val height = heights.sum() + gutter * (rows.size - 1).coerceAtLeast(0)
         layout(constraints.maxWidth, height) {
@@ -108,6 +119,7 @@ private fun Modifier.buttonCell(): Modifier =
 private fun MetroActionButton(
     label: String,
     modifier: Modifier,
+    glyph: AppGlyph?,
     onClick: () -> Unit,
 ) {
     val colors = Metro.colors
@@ -117,7 +129,7 @@ private fun MetroActionButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     if (Metro.style.mobile10) {
-        Mobile10Button(label, modifier, interaction, pressed, onClick)
+        Mobile10Button(label, modifier, glyph, interaction, pressed, onClick)
         return
     }
     Box(
@@ -146,17 +158,29 @@ private fun MetroActionButton(
             ).padding(horizontal = 9.5.dp, vertical = 3.5.dp),
         contentAlignment = Alignment.Center,
     ) {
-        MetroText(
-            label,
-            Metro.typography.body.copy(fontWeight = MetroWeights.Semibold),
-            color =
-                when {
-                    relief && pressed -> accent.text
-                    pressed -> Color.White
-                    else -> colors.foreground
-                },
-        )
+        val ink =
+            when {
+                relief && pressed -> accent.text
+                pressed -> Color.White
+                else -> colors.foreground
+            }
+        ButtonLabel(label, glyph, Metro.typography.body.copy(fontWeight = MetroWeights.Semibold), ink)
     }
+}
+
+/** What a button says: its [label] in [style], or its [glyph] alone, with the label left for screen readers. */
+@Composable
+fun ButtonLabel(
+    label: String,
+    glyph: AppGlyph?,
+    style: TextStyle,
+    ink: Color,
+) {
+    if (glyph == null) {
+        MetroText(label, style, color = ink)
+        return
+    }
+    AppGlyphIcon(glyph, ink, Modifier.semantics { contentDescription = label })
 }
 
 /** The Windows 10 Mobile button: a flat grey block with no outline, darker under the finger, its label in regular. */
@@ -164,6 +188,7 @@ private fun MetroActionButton(
 private fun Mobile10Button(
     label: String,
     modifier: Modifier,
+    glyph: AppGlyph?,
     interaction: MutableInteractionSource,
     pressed: Boolean,
     onClick: () -> Unit,
@@ -177,7 +202,7 @@ private fun Mobile10Button(
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        MetroText(label, Metro.typography.body, color = colors.foreground)
+        ButtonLabel(label, glyph, Metro.typography.body, colors.foreground)
     }
 }
 

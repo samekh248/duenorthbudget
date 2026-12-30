@@ -203,7 +203,8 @@ object ShellReader {
                                 withTransfers.filter { it.transfer == null && it.id !in transfers },
                                 savedSplits,
                             )
-                        withTransfers.map { row ->
+                        val options = MatchFinder.transferOptions(session, rows.filter { it.id !in transfers })
+                        withTransfers.map { it.copy(transferOptions = options[it.id].orEmpty()) }.map { row ->
                             splitGuesses[row.id]?.let { guess ->
                                 row.copy(split = guess.copy(categoryNames = guess.parts.map { categoryNames[it.categoryId].orEmpty() }))
                             } ?: row

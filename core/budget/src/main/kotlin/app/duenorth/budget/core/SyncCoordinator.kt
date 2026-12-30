@@ -435,7 +435,7 @@ class SyncCoordinator(
     }
 
     /**
-     * Bank sync, then [sync], so what the banks sent goes to the server in the same run: at
+     * Bank sync (which first brings in the server's changes), then [sync], so what the banks sent goes to the server in the same run: at
      * launch and from the background job. Null, with nothing fetched or sent, when the budget is
      * kept only on the phone, the phone is signed out, or the file is locked.
      */
@@ -465,6 +465,9 @@ class SyncCoordinator(
         if (!canSyncUnattended(budgetId)) return null
         val token = syncToken() ?: return null
         val address = activeAddress() ?: return null
+        // The server's changes come in first: a transaction another device or the web app already imported has to be here
+        // before the bank's rows are checked against what is held, or each one is added a second time.
+        runCatching { synchronized(syncLock) { syncNetwork(budgetId) } }
         val transport = bankTransport.forFile(cloudFileId(budgetId))
         val summary = library.syncBankAccounts(budgetId, address, token, transport, dates.today(), now(), onAccount, onFailure)
         // Kept until the next bank sync, so one that failed in the background still shows when the app opens.

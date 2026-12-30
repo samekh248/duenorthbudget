@@ -649,6 +649,15 @@ class BudgetLibrary(
             }
         } ?: WriteResult.Rejected(ShellCopy.NO_ACCOUNTS)
 
+    /** Matches an inbox transaction with a transfer already in its account, picked by hand, as one undo step. */
+    fun matchTransfer(
+        budgetId: String,
+        transactionId: String,
+        transferId: String,
+    ): WriteResult =
+        edit(budgetId, UndoCopy.MATCH) { MatchBook(it, clock.today()).matchTransfer(transactionId, transferId) }
+            ?: WriteResult.Rejected(ShellCopy.NO_ACCOUNTS)
+
     /** Merges two or more transactions of one account into one, as desktop Actual's merge does, as one undo step. */
     fun mergeTransactions(
         budgetId: String,

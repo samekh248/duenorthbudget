@@ -227,8 +227,8 @@ private fun ReconnectLine(
         MetroText(BankReconnectCopy.stopped(reconnect), Metro.typography.caption, color = Metro.colors.error, maxLines = 3)
         MetroText(BankReconnectCopy.HOW, Metro.typography.caption, color = Metro.colors.secondary, maxLines = 3)
         MetroButtonGrid(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-            MetroButton(BankReconnectCopy.OPEN_BRIDGE, Modifier.testTag("bank-sync-reconnect-open-${reconnect.bank}"), onOpen)
-            MetroButton(BankReconnectCopy.SYNC_AGAIN, Modifier.testTag("bank-sync-reconnect-sync-${reconnect.bank}"), onSyncAgain)
+            MetroButton(BankReconnectCopy.OPEN_BRIDGE, Modifier.testTag("bank-sync-reconnect-open-${reconnect.bank}"), onClick = onOpen)
+            MetroButton(BankReconnectCopy.SYNC_AGAIN, Modifier.testTag("bank-sync-reconnect-sync-${reconnect.bank}"), onClick = onSyncAgain)
         }
     }
 }
@@ -266,10 +266,10 @@ private fun ReportLine(
         if (onSimpleFin != null || fix != null || onUnlink != null) {
             MetroButtonGrid(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
                 if (onSimpleFin != null) {
-                    MetroButton(BankSyncCopy.FIX_SIMPLEFIN, Modifier.testTag("bank-sync-simplefin-$name"), onSimpleFin)
+                    MetroButton(BankSyncCopy.FIX_SIMPLEFIN, Modifier.testTag("bank-sync-simplefin-$name"), onClick = onSimpleFin)
                 }
-                if (fix != null) MetroButton(fix, Modifier.testTag("bank-sync-fix-$name"), onFix)
-                if (onUnlink != null) MetroButton(BankSyncCopy.UNLINK, Modifier.testTag("bank-sync-unlink-$name"), onUnlink)
+                if (fix != null) MetroButton(fix, Modifier.testTag("bank-sync-fix-$name"), onClick = onFix)
+                if (onUnlink != null) MetroButton(BankSyncCopy.UNLINK, Modifier.testTag("bank-sync-unlink-$name"), onClick = onUnlink)
             }
         }
     }

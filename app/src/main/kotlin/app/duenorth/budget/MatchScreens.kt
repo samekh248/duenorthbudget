@@ -17,6 +17,7 @@ import app.duenorth.budget.core.MatchCopy
 import app.duenorth.budget.core.MatchPair
 import app.duenorth.budget.core.MatchSide
 import app.duenorth.budget.core.RegisterEntry
+import app.duenorth.budget.design.components.AppGlyph
 import app.duenorth.budget.design.components.MetroButton
 import app.duenorth.budget.design.components.MetroButtonGrid
 import app.duenorth.budget.design.components.MetroText
@@ -45,7 +46,7 @@ internal fun MatchPanel(
         MetroText(MatchCopy.POSSIBLE_MATCH, Metro.typography.groupHeader, color = Metro.accent.text)
         MatchSideLine(MatchCopy.FROM_BANK, pair.bank, money, showAccount = true)
         MatchLink(pair)
-        MatchSideLine(MatchCopy.ENTERED, pair.entered, money, showAccount = false)
+        MatchSideLine(if (pair.entered.transfer) MatchCopy.YOUR_TRANSFER else MatchCopy.ENTERED, pair.entered, money, showAccount = false)
         MatchButtons(pair, onMatch, onNotAMatch)
     }
 }
@@ -81,7 +82,8 @@ internal fun matchDetail(
     listOfNotNull(
         RegisterEntry.registerDateLabel(side.date),
         side.accountName.takeIf { showAccount && it.isNotBlank() },
-        side.categoryName.ifBlank { MatchCopy.NO_CATEGORY },
+        // A transfer between budget accounts has no category to miss.
+        side.categoryName.ifBlank { if (side.transfer) null else MatchCopy.NO_CATEGORY },
         side.note
             .lineSequence()
             .firstOrNull()
@@ -110,7 +112,7 @@ internal fun MatchButtons(
     onNotAMatch: () -> Unit,
 ) {
     MetroButtonGrid(Modifier.padding(top = 12.dp)) {
-        AccentButton(MatchCopy.MATCH, Modifier.testTag("match-${pair.key}"), onMatch)
-        MetroButton(MatchCopy.NOT_A_MATCH, Modifier.testTag("not-a-match-${pair.key}"), onNotAMatch)
+        AccentButton(MatchCopy.MATCH, Modifier.testTag("match-${pair.key}"), AppGlyph.Merge, onMatch)
+        MetroButton(MatchCopy.NOT_A_MATCH, Modifier.testTag("not-a-match-${pair.key}"), AppGlyph.Cancel, onNotAMatch)
     }
 }

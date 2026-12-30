@@ -521,6 +521,11 @@ object AssistantReader {
 
         // 1. A bank transaction and an entry: the inbox's possible matches.
         MatchFinder.find(session).forEach { pair ->
+            if (pair.entered.transfer) {
+                // The inbox offers this one; the bank's copy is not half of another transfer or a duplicate as well.
+                taken += pair.ids
+                return@forEach
+            }
             val bank = byId[pair.bank.id] ?: return@forEach
             val entered = byId[pair.entered.id] ?: return@forEach
             taken += pair.ids

@@ -128,6 +128,10 @@ class MatchScreenshotTest {
 
     @Test fun inboxDark() = snapInbox("match_inbox_dark", dark = true)
 
+    @Test fun transferLight() = snapInbox("match_transfer_light", dark = false, shown = transferPair)
+
+    @Test fun transferDark() = snapInbox("match_transfer_dark", dark = true, shown = transferPair)
+
     @Test fun registerLight() = snapRegister("match_register_light", dark = false)
 
     @Test fun registerDark() = snapRegister("match_register_dark", dark = true)
@@ -135,11 +139,12 @@ class MatchScreenshotTest {
     private fun snapInbox(
         name: String,
         dark: Boolean,
+        shown: MatchPair = pair,
     ) = captureRoboImage("src/test/snapshots/$name.png") {
         MetroTheme(darkTheme = dark) {
             Column(Modifier.width(390.dp).height(780.dp)) {
                 HomePivot(
-                    shell = shell(inbox, listOf(pair)),
+                    shell = shell(inbox, listOf(shown)),
                     loading = false,
                     openMonth = YearMonth.of(2026, 10),
                     monthWindow = MonthWindow.around(YearMonth.of(2026, 10)),
@@ -170,6 +175,12 @@ private val bankSide = MatchSide("bank", "CORNER COFFEE #42", 20261015, -575, "v
 private val enteredSide = MatchSide("mine", "Corner Coffee", 20261014, -575, "visa", "Visa", "c-dining", "Dining", "with Sam")
 
 private val pair = MatchPair(bankSide, enteredSide)
+
+private val transferPair =
+    MatchPair(
+        MatchSide("bank", "ONLINE XFER REF 991", 20261015, -20_000, "checking", "Checking", null, "", ""),
+        MatchSide("mine", "transfer to Savings", 20261014, -20_000, "checking", "Checking", null, "", "", transfer = true),
+    )
 
 private val inbox =
     listOf(

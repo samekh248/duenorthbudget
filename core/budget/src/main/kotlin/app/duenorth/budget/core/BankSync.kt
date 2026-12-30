@@ -452,7 +452,7 @@ class BankSyncBook(
                 return null to error.message
             } ?: return null to ImportCopy.FETCH_FAILED
         if (fetch.rows.isEmpty() && fetch.error != null) return null to fetch.error.message
-        val rows = ownIds(linked, fetch.rows)
+        val rows = onceEach(ownIds(linked, fetch.rows))
         val import =
             ImportBook(session) {
                 java.util.UUID
@@ -512,7 +512,7 @@ class BankSyncBook(
         nowMillis: Long,
         ids: () -> String,
     ): Int {
-        val rows = ownIds(account, fetch.rows)
+        val rows = onceEach(ownIds(account, fetch.rows))
         // Only an answer with nothing wrong in it says which pending rows the bank dropped.
         val since = fetch.since?.takeIf { fetch.error == null }
         val added = ImportBook(session, ids).confirm(account.accountId, rows, review = false, bankSince = since).addedIds.size
@@ -601,6 +601,18 @@ class BankSyncBook(
         private fun startDate(today: LocalDate): Int {
             val start = today.minusDays(89)
             return start.year * 10_000 + start.monthValue * 100 + start.dayOfMonth
+        }
+
+        /** One row for each bank id: a bank that sends a charge twice under one id sent one charge, the posted copy if any. */
+        private fun onceEach(rows: List<ParsedImportRow>): List<ParsedImportRow> {
+            val keep =
+                rows.indices
+                    .filter { !rows[it].financialId.isNullOrBlank() }
+                    .groupBy { rows[it].financialId }
+                    .values
+                    .map { same -> same.firstOrNull { !rows[it].pending } ?: same.first() }
+                    .toSet()
+            return rows.filterIndexed { index, row -> row.financialId.isNullOrBlank() || index in keep }
         }
 
         /** Gives a GoCardless row named by the bank's internal id the account's own id, as Actual names it. */

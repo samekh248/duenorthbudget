@@ -66,6 +66,7 @@ internal fun HomeRoute(
                     onNotAMatch = { model.register.notAMatch(it, stayOnRegister = false) },
                     onSelect = model.inbox::startSelectingWith,
                     onTransfer = model.inbox::makeTransfer,
+                    onMatchTransfer = model.inbox::matchTransfer,
                     onSplit = model.inbox::applySplit,
                 )
             },

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
@@ -16,7 +18,9 @@ import app.duenorth.budget.core.Currencies
 import app.duenorth.budget.core.InboxRow
 import app.duenorth.budget.core.MonthShell
 import app.duenorth.budget.core.TransferGuess
+import app.duenorth.budget.core.TransferOption
 import app.duenorth.budget.design.MonthWindow
+import app.duenorth.budget.design.theme.MetroStyle
 import app.duenorth.budget.design.theme.MetroTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -64,6 +68,23 @@ class InboxTransferContentTest {
     }
 
     @Test
+    fun theIconButtonsStillSayWhatTheyDo() {
+        show(rows = matchableInbox)
+        compose.onNodeWithTag("inbox-featured-accept").assertContentDescriptionEquals("accept").assertHasClickAction()
+        compose.onNodeWithTag("inbox-featured-categorize").assertContentDescriptionEquals("categorize")
+        compose.onNodeWithTag("inbox-featured-match-transfer").assertContentDescriptionEquals("match transfer")
+    }
+
+    @Test
+    fun aRowCanBeMatchedWithATransferAlreadyThere() {
+        val matched = mutableListOf<Pair<String, String>>()
+        show(InboxActions(onMatchTransfer = { row, transfer -> matched += row to transfer }), rows = matchableInbox)
+        compose.onNodeWithTag("inbox-featured-match-transfer").performClick()
+        compose.onNodeWithText("match transfer to savings, oct 20", useUnmergedTree = true).performClick()
+        assertEquals(listOf("xfer" to "t-1"), matched)
+    }
+
+    @Test
     fun aTransferMadeSaysSoInItsConfirmation() {
         assertEquals(
             "filed as transfer to ally savings 4821",
@@ -95,14 +116,26 @@ class InboxTransferScreenshotTest {
 
     @Test fun dark() = snap("inbox_transfer_dark", dark = true)
 
+    @Test fun matchLight() = snap("inbox_match_transfer_light", dark = false, rows = matchableInbox)
+
+    @Test fun matchCompact() = snap("style_windows-10-mobile_inbox_match_transfer_light", false, matchableInbox, MetroStyle.Mobile10)
+
+    @Test fun matchGlass() = snap("style_mica_inbox_match_transfer_dark", true, matchableInbox, MetroStyle.Mica)
+
+    @Test fun matchTonal() = snap("style_tonal_inbox_match_transfer_light", false, matchableInbox, MetroStyle.Tonal)
+
+    @Test fun matchDark() = snap("inbox_match_transfer_dark", dark = true, rows = matchableInbox)
+
     private fun snap(
         name: String,
         dark: Boolean,
+        rows: List<InboxRow> = transferInbox,
+        style: MetroStyle = MetroStyle.Metro,
     ) = captureRoboImage("src/test/snapshots/$name.png") {
-        MetroTheme(darkTheme = dark) {
+        MetroTheme(darkTheme = dark, style = style) {
             Column(Modifier.width(390.dp).height(780.dp)) {
                 HomePivot(
-                    shell = transferShell(transferInbox),
+                    shell = transferShell(rows),
                     loading = false,
                     openMonth = YearMonth.of(2026, 11),
                     monthWindow = MonthWindow.around(YearMonth.of(2026, 11)),
@@ -138,6 +171,15 @@ internal val transferInbox =
         InboxRow("tj", "TRADER JOE'S #552", -6_418, 20261105, "checking", "Checking", "", "c-groceries", "Groceries"),
         InboxRow("shell", "SHELL OIL 5741", -4_210, 20261104, "checking", "Checking", "", "c-gas", "Gas"),
     )
+
+private val matchableInbox =
+    transferInbox.map { row ->
+        if (row.id != "xfer") {
+            row
+        } else {
+            row.copy(transfer = null, transferOptions = listOf(TransferOption("t-1", "transfer to Savings", 20261020)))
+        }
+    }
 
 internal fun transferShell(inbox: List<InboxRow>) =
     MonthShell(
